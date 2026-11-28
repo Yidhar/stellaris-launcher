@@ -911,30 +911,44 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
 
 // ------------------------------------------------------------------ the tab bar
 
+/// The size of the tab bar's capsule. `sink` 0..1 folds it to a low strip of icons (while the pointer is elsewhere).
+pub fn tab_bar_size(n: usize, avail: f32, sink: f32) -> Vec2 {
+    let item_w = egui::lerp(92.0..=58.0, sink).min((avail - 24.0) / n as f32);
+    vec2(item_w * n as f32 + 12.0, egui::lerp(58.0..=36.0, sink))
+}
+
 /// The tab bar: a floating glass capsule, centred at the bottom, the chosen page on a light wash. Returns the page clicked.
-/// `sink` 0..1 lowers it by half its height and fades it a little (while the pointer is elsewhere).
+/// It fills `ui.max_rect()` less a margin of 8 (a capsule of `tab_bar_size`); folded (`sink` 1) the labels are gone and it fades a little.
+/// It never leaves the window: folded it still stands clear of the window's edge.
 pub fn tab_bar(ui: &mut Ui, items: &[(Icon, String)], current: usize, sink: f32) -> Option<usize> {
-    let area = ui.max_rect();
+    let bar = ui.max_rect().shrink(8.0);
     let n = items.len();
-    let item_w = 92.0f32.min((area.width() - 24.0) / n as f32);
-    let bar = Rect::from_center_size(pos2(area.center().x, area.bottom() - 8.0 - 29.0 + sink * 36.0), vec2(item_w * n as f32 + 12.0, 58.0));
-    ui.set_opacity(1.0 - 0.35 * sink);
-    ui.painter().add(Shape::Vec(vec![lift(bar, 29.0), glass_shapes(ui.ctx(), bar, 29.0)]));
+    let item_w = (bar.width() - 12.0) / n as f32;
+    let pad = egui::lerp(5.0..=4.0, sink);
+    let (item_h, radius) = (bar.height() - 2.0 * pad, bar.height() / 2.0);
+    ui.set_opacity(1.0 - 0.3 * sink);
+    ui.painter().add(Shape::Vec(vec![lift(bar, radius), glass_shapes(ui.ctx(), bar, radius)]));
     let mut clicked = None;
     // the blue wash slides from the old page to the new one
     let at = ui.ctx().animate_value_with_time(ui.id().with("tab-pill"), current as f32, 0.24);
-    let pill = Rect::from_min_size(pos2(bar.left() + 6.0 + at * item_w, bar.top() + 5.0), vec2(item_w, 48.0));
-    ui.painter().rect_filled(pill, cr(24.0), white(34));
+    let pill = Rect::from_min_size(pos2(bar.left() + 6.0 + at * item_w, bar.top() + pad), vec2(item_w, item_h));
+    ui.painter().rect_filled(pill, cr(item_h / 2.0), white(34));
+    let words = (1.0 - sink * 1.6).max(0.0);
     for (i, (icon, label)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(bar.left() + 6.0 + i as f32 * item_w, bar.top() + 5.0), vec2(item_w, 48.0));
+        let r = Rect::from_min_size(pos2(bar.left() + 6.0 + i as f32 * item_w, bar.top() + pad), vec2(item_w, item_h));
         let resp = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
         let selected = i == current;
         if !selected && resp.hovered() {
-            ui.painter().rect_filled(r, cr(24.0), white(14));
+            ui.painter().rect_filled(r, cr(item_h / 2.0), white(14));
         }
         let color = if selected { LABEL } else if resp.hovered() { white(210) } else { SECONDARY };
-        icon.draw(ui.painter(), pos2(r.center().x, r.top() + 18.0), 22.0, color, if selected { 1.9 } else { 1.6 });
-        ui.painter().text(pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, label, FontId::new(11.0, if selected { bold() } else { FontFamily::Proportional }), color);
+        // the icon sits above its label, and in the middle once the label has gone
+        let icon_y = egui::lerp(r.top() + 18.0..=r.center().y, sink);
+        icon.draw(ui.painter(), pos2(r.center().x, icon_y), egui::lerp(22.0..=20.0, sink), color, if selected { 1.9 } else { 1.6 });
+        if words > 0.0 {
+            let font = FontId::new(11.0, if selected { bold() } else { FontFamily::Proportional });
+            ui.painter().text(pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, label, font, color.gamma_multiply(words));
+        }
         if resp.clicked() {
             clicked = Some(i);
         }

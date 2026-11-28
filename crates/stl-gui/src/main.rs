@@ -568,6 +568,8 @@ struct App {
     prev_seg: Option<usize>,
     /// development: slow the transitions down, and switch to a page two seconds after the start
     dev_slow: f64,
+    /// keeps the tab bar open (for screenshots)
+    dev_bar: bool,
     dev_then: Option<Page>,
     game_dir_text: String,
     assets: Assets,
@@ -690,6 +692,7 @@ impl App {
             prev_page: None,
             prev_seg: None,
             dev_slow: 1.0,
+            dev_bar: false,
             dev_then: None,
             game_dir_text: String::new(),
             assets: Assets::new(ctx),
@@ -713,6 +716,8 @@ impl App {
                 app.lang = Lang::from_code(v).unwrap_or(Lang::En);
             } else if let Some(v) = a.strip_prefix("--slow=") {
                 app.dev_slow = v.parse().unwrap_or(1.0);
+            } else if a == "--bar" {
+                app.dev_bar = true;
             } else if let Some(v) = a.strip_prefix("--then=") {
                 app.dev_then = Page::ALL.get(v.parse::<usize>().unwrap_or(0)).copied();
             } else if let Some(v) = a.strip_prefix("--config=") {
@@ -2116,6 +2121,9 @@ impl App {
         mesh.add_triangle(0, 2, 3);
         ui.ctx().layer_painter(egui::LayerId::background()).add(Shape::mesh(mesh));
 
+        // the news and the controls end above the opened tab bar (the pages' room is only what the folded bar takes): the bar opens whenever
+        // the pointer is down here, and would stand on the news
+        let avail = avail.with_max_y(avail.bottom() - 28.0);
         let gap = 32.0;
         let controls_w = 296.0f32.min(avail.width() * 0.36);
         let left_rect = Rect::from_min_max(avail.min, pos2(avail.right() - controls_w - gap, avail.bottom()));
@@ -3914,7 +3922,7 @@ impl eframe::App for App {
         self.focused = focused;
         egui::TopBottomPanel::top("titlebar").exact_height(42.0).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| self.title_bar(ctx, ui));
         let near_bottom = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y > ctx.screen_rect().bottom() - 130.0);
-        if near_bottom || self.page != self.shown_page || ctx.memory(|m| m.any_popup_open()) {
+        if near_bottom || self.dev_bar || self.page != self.shown_page || ctx.memory(|m| m.any_popup_open()) {
             self.bar_active = now;
         }
         let sunk = now - self.bar_active > 1.5;
@@ -3922,11 +3930,10 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(1600));
         }
         let sink = ctx.animate_bool_with_time(egui::Id::new("tab-bar-sink"), sunk, 0.35);
-        // the room kept for the tab bar follows it: all of it while it shows, the edge that peeks out once it has sunk — so the pages end just
-        // above it either way, rather than at a line far above a sunk bar
-        // the settings page runs on under the bar (it fades out into the blurred backdrop there)
+        // the room kept for the tab bar is what the folded bar takes, and never changes: the bar is a layer of its own above the pages, so
+        // nothing on a page moves when it folds or opens (opened, it stands over the pages' last few points)
         let under_bar = self.page == Page::Settings && self.prev_page.is_none();
-        let room = if under_bar { 0.0 } else { egui::lerp(76.0..=40.0, sink) };
+        let room = if under_bar { 0.0 } else { 48.0 };
         egui::TopBottomPanel::bottom("tabs").exact_height(room).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |_| {});
         let screen = ctx.screen_rect();
         if under_bar {
@@ -3940,9 +3947,13 @@ impl eframe::App for App {
                 }
             });
         }
-        egui::Area::new(egui::Id::new("tab-bar")).order(egui::Order::Foreground).fixed_pos(pos2(screen.left(), screen.bottom() - 76.0)).show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(screen.width(), 76.0), Sense::hover());
+        // the area is the capsule and a margin, no wider: what is beside it on a page stays in reach
+        let size = theme::tab_bar_size(Page::ALL.len(), screen.width(), sink);
+        let place = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 8.0 - size.y / 2.0), size).expand(8.0);
+        egui::Area::new(egui::Id::new("tab-bar")).order(egui::Order::Foreground).fixed_pos(place.min).show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(place.size(), Sense::hover());
             let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
+            bar.set_clip_rect(screen);
             let items: Vec<(Icon, String)> = Page::ALL.iter().map(|p| (p.icon(), tr(self.lang, p.key()).to_string())).collect();
             let current = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0);
             if let Some(i) = theme::tab_bar(&mut bar, &items, current, sink) {
