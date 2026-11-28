@@ -197,8 +197,8 @@ The manifest is JSON in UTF-8 (a BOM is accepted).
 | `description` | MAY | string | one sentence, shown on the Plugins page |
 | `dll` | **yes** | string | the main DLL, relative to the plugin folder; not absolute, no `..` |
 | `game.exe_timestamps` | SHOULD | array of strings | the PE timestamps of the `stellaris.exe` builds the plugin was made for, in hex, e.g. `"0x6ABEAA3F"`. When listed, the plugin is loaded only into these builds; an empty list means no check (see [section 7](#7-game-build-compatibility)) |
-| `load.wait` | MAY | `"window"` / `"none"` | `window` (default): load once the game has a visible window; `none`: as soon as the process exists |
-| `load.delay_ms` | MAY | integer | how many more milliseconds to wait after `wait` is met |
+| `load.wait` | MAY | `"window"` / `"none"` / `"premain"` | `window` (default): load once the game has a visible window; `none`: as soon as the process exists; `premain`: before the game starts, see [5.4](#before-the-game-starts-loadwait-premain) |
+| `load.delay_ms` | MAY | integer | how many more milliseconds to wait after `wait` is met (ignored with `premain`) |
 | `config` | MAY | array | the settings files; see [4.3](#43-config-entries) |
 | `update.github` | MAY | string | the GitHub repository `owner/repo` (`https://github.com/owner/repo` is accepted too). Needed for automatic updates |
 | `update.asset` | MAY | string | the release asset to install, `*` as a wildcard; `*.zip` by default |
@@ -296,6 +296,58 @@ Facts to keep in mind:
 - `LoadLibraryW` returning `NULL` (`DllMain` returned `FALSE`, or a DLL it needs was not found) is reported as a failed load.
 - The launcher **never** calls `FreeLibrary` on a plugin in the game. A plugin stays until the game exits.
 
+#### Before the game starts: `load.wait: "premain"`
+
+For a plugin that has to be in place before the game's first instruction or first allocation: one that replaces the allocator, or hooks
+start-up code. It needs launcher 0.1.15 or later.
+
+```
+the launcher starts the game suspended (its one thread has not run yet), with STL_EARLY_PLUGINS=<id>,<id>
+   │
+   ├─ for each premain plugin, in the order of the playset:
+   │     QueueUserAPC(LoadLibraryW, the game's main thread, "<plugin folder>\<dll>")
+   ├─ the main thread is resumed
+   │     └─ at the end of its start in ntdll it loads the queued DLLs one after another, then enters the game
+   │
+   └─ the launcher waits, at most 30 s, until the thread is through them, and checks each module
+then the other plugins are loaded as above
+```
+
+Facts to keep in mind:
+
+- `DllMain` runs on the game's **main thread**, under the loader lock, after Windows has loaded and initialised the DLLs `stellaris.exe`
+  imports (kernel32, the system and graphics DLLs) and **before the game's own first instruction**: its C runtime has not started, no
+  constructor of the game has run, the game has allocated nothing. Windows may already have started loader worker threads in the process;
+  none of them runs game code.
+- Here, and only here, `DllMain` does the critical work itself instead of starting a thread: a thread would let the game start before the
+  hooks are in. Do that and nothing else, keep it well under 100 ms, and start a thread for the rest (settings, logs, reserving memory). The
+  other rules of [6.1](#61-keep-dllmain-minimal) hold: no waiting, no `LoadLibrary`, no window, no game function (nothing of the game is
+  initialised).
+- The game does not start before every premain `DllMain` has returned. One that does not return keeps the game from starting; the launcher
+  reports it after 30 s and cannot undo it.
+- A premain plugin is loaded before the game starts **or not at all**. When it cannot be queued, or `LoadLibraryW` fails, the launch goes on
+  without it and reports why; it is not loaded later. `load.delay_ms` is ignored.
+- **Check `STL_EARLY_PLUGINS`.** The launcher gives the game this environment variable: the ids of the plugins it loaded before the start,
+  separated by commas. A launcher older than 0.1.15 does not know `premain`, takes it for `window` and loads the plugin late; `stl inject`
+  loads late too. A plugin that does not find its own id in the variable **MUST NOT** install what only works before the start: it writes
+  that to its log and stays idle.
+- Security software watches this way of loading (a process started suspended, memory written into it, a call queued on its thread) more
+  closely than the usual one. When a premain plugin is reported as not loaded on someone's machine while other plugins load, look there
+  first.
+
+```cpp
+// true when the launcher loaded this plugin before the game started
+static bool LoadedEarly(const wchar_t* id) {
+    wchar_t ids[2048];
+    DWORD n = GetEnvironmentVariableW(L"STL_EARLY_PLUGINS", ids, 2048);
+    if (n == 0 || n >= 2048) return false;
+    wchar_t* rest = nullptr;
+    for (wchar_t* t = wcstok_s(ids, L",", &rest); t; t = wcstok_s(nullptr, L",", &rest))
+        if (wcscmp(t, id) == 0) return true;
+    return false;
+}
+```
+
 ### 5.5 Removal
 
 `stl plugin remove <id>`, or deleting it on the Plugins page: the folder is renamed first, then deleted. While the game runs and holds the
@@ -322,6 +374,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     return TRUE;
 }
 ```
+
+A `premain` plugin installs its hooks in `DllMain` itself, and nothing more: see
+[5.4](#before-the-game-starts-loadwait-premain).
 
 In `DllMain` the plugin **MUST NOT**:
 
@@ -830,7 +885,7 @@ Point your editor at this schema for `stl-plugin.json` to get completion and che
     "load": {
       "type": "object",
       "properties": {
-        "wait": { "enum": ["window", "none"] },
+        "wait": { "enum": ["window", "none", "premain"] },
         "delay_ms": { "type": "integer", "minimum": 0 }
       }
     },

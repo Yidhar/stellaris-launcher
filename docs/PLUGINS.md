@@ -67,8 +67,8 @@ Rules for the plugin:
 | `name`, `version`, `description` | for people |
 | `dll` | the DLL, a path inside the plugin folder (no `..`, not absolute) |
 | `game.exe_timestamps` | the PE timestamps of the `stellaris.exe` builds it was made for. A plugin that locates addresses in the exe is only loaded into a build it lists; with none listed the launcher does not check. `stl status` prints the installed build |
-| `load.wait` | `window` (default): load when the game has a visible window; `none`: as soon as the process exists |
-| `load.delay_ms` | extra wait after that |
+| `load.wait` | `window` (default): load when the game has a visible window; `none`: as soon as the process exists; `premain`: before the game starts (below). Any other value is taken as `window` |
+| `load.delay_ms` | extra wait after that (ignored with `premain`) |
 | `config[]` | the settings files: `file` (a name in `config/`, no sub-folders), `default` (a file in the plugin folder to make it from when missing), `title` (what the editor calls it), `substitute` (fill `{plugin_dir}`, `{config_dir}` in the default). Files in `config/` that are not declared are edited too |
 | `update.github` | `owner/repo` on GitHub. The launcher reads the repository's **latest release** (public API, no account), and offers it when its tag (`v0.3.0` or `0.3.0`) is a higher version than `version` |
 | `update.asset` | the release asset to install, `*` as a wildcard (default `*.zip`). The zip holds the plugin folder (its files at the root, or in one folder). When the release also has `<asset>.sha256` (the hex digest first), the download must match it |
@@ -95,6 +95,13 @@ Rules for the plugin:
 - **Launch**: skips (and says why) a plugin that is not installed, whose DLL is missing, or that lists builds not including this one; makes
   missing settings files; starts the game; waits for its window and `delay_ms`; loads each plugin with `LoadLibraryW` in a remote thread. A
   plugin already in the process is not loaded twice. The launcher never calls `FreeLibrary` in the game.
+- **Before the game starts** (`load.wait: "premain"`, launcher 0.1.15 and later; for allocator replacements and the like): with such
+  a plugin enabled the game is started suspended, with `STL_EARLY_PLUGINS=<id>,<id>` in its environment; for each of them, in the
+  playset's order, `LoadLibraryW` is queued on the game's main thread (`QueueUserAPC`, not a remote thread: one started this early
+  crashed Stellaris 4.2 and later); the thread is resumed and loads them at the end of its start in ntdll, after the DLLs the exe
+  imports and before the game's first instruction. The launcher waits up to 30 s for the thread to be through them and checks each
+  module. Such a plugin is loaded then or not at all: a failure is reported and the game runs without it. Without such a plugin
+  the game is started as before.
 - **In-game notice** (Settings, on by default; `stl launch --no-notice` turns it off): after the plugins, the launcher loads its own
   `stl_notice.dll` into the game. From inside the game it looks for each plugin's module and says how many are loaded in a capsule at the
   game's top right for a few seconds (not their names — there may be many; an orange dot when not all are). While the game shows its title
@@ -122,6 +129,9 @@ the game looks for):
 - Starting the game from Steam or the Paradox Launcher starts it **without** plugins; that is intended. Use `stl launch` or the Play button.
 - `DllMain` stays minimal (no waiting, no loading of libraries under the loader lock); start your work on a thread of your own, or from your
   first hook. The game is already running when you are loaded: hook what exists, and do not assume you saw its start-up.
+- A `premain` plugin is the exception: its `DllMain` runs on the game's main thread before the game's first instruction and installs
+  its hooks there itself (briefly; everything else on a thread). It must find its id in `STL_EARLY_PLUGINS`; when it does not (an
+  older launcher took `premain` for `window`, or it was loaded by `stl inject`) it was loaded late and stays idle.
 
 ## Commands
 

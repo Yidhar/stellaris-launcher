@@ -19,7 +19,8 @@ pub struct GameReq {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadSpec {
-    /// `window` (default): when the game's window exists; `none`: as soon as the process is up.
+    /// `window` (default): when the game's window exists; `none`: as soon as the process is up; `premain`: before the game's first
+    /// instruction, on its main thread (`process::Suspended`). Any other value is taken as `window`.
     #[serde(default = "default_wait")]
     pub wait: String,
     /// further wait after that, in milliseconds
@@ -29,6 +30,18 @@ pub struct LoadSpec {
 
 fn default_wait() -> String {
     "window".into()
+}
+
+/// The environment variable the game is started with when plugins were loaded before it started: their ids, separated by commas. A
+/// `premain` plugin that does not find its id there was loaded late (a launcher from before 0.1.15, or `stl inject`) and must not do what
+/// only works before the game starts.
+pub const EARLY_ENV: &str = "STL_EARLY_PLUGINS";
+
+impl LoadSpec {
+    /// Loaded before the game starts, or not at all.
+    pub fn is_premain(&self) -> bool {
+        self.wait == "premain"
+    }
 }
 
 impl Default for LoadSpec {
@@ -466,6 +479,8 @@ mod tests {
         assert_eq!(m.load.delay_ms, 3000);
         assert!(m.seed_files[0].if_missing, "if_missing defaults to true");
         assert_eq!(parse_manifest(r#"{"id":"x","name":"x","dll":"x.dll"}"#).unwrap().load.wait, "window");
+        assert!(!m.load.is_premain());
+        assert!(parse_manifest(r#"{"id":"x","name":"x","dll":"x.dll","load":{"wait":"premain"}}"#).unwrap().load.is_premain());
     }
 
     #[test]

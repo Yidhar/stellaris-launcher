@@ -188,8 +188,8 @@ Documents\Paradox Interactive\Stellaris\
 | `description` | 可以 | 字符串 | 一句话说明，显示在插件页 |
 | `dll` | **是** | 字符串 | 主 DLL 在插件文件夹内的相对路径；不能是绝对路径，不能含 `..` |
 | `game.exe_timestamps` | 应当 | 字符串数组 | 插件适配的 `stellaris.exe` 构建的 PE 时间戳，十六进制，如 `"0x6ABEAA3F"`。列了就只加载进这些构建；空数组表示不检查（见 [第 7 节](#7-适配游戏版本)） |
-| `load.wait` | 可以 | `"window"` / `"none"` | `window`（默认）：等游戏出现可见窗口再加载；`none`：进程一存在就加载 |
-| `load.delay_ms` | 可以 | 整数 | 满足 `wait` 之后再等多少毫秒 |
+| `load.wait` | 可以 | `"window"` / `"none"` / `"premain"` | `window`（默认）：等游戏出现可见窗口再加载；`none`：进程一存在就加载；`premain`：在游戏启动之前加载，见 [5.4](#在游戏启动之前加载loadwait-premain) |
+| `load.delay_ms` | 可以 | 整数 | 满足 `wait` 之后再等多少毫秒（`premain` 时忽略） |
 | `config` | 可以 | 数组 | 设置文件列表，见 [4.3](#43-config-条目) |
 | `update.github` | 可以 | 字符串 | GitHub 仓库 `owner/repo`（也接受 `https://github.com/owner/repo`）。有它才能自动更新 |
 | `update.asset` | 可以 | 字符串 | 要安装的发布附件名，`*` 是通配符；默认 `*.zip` |
@@ -282,6 +282,52 @@ Documents\Paradox Interactive\Stellaris\
 - `LoadLibraryW` 返回 `NULL`（`DllMain` 返回 `FALSE`，或依赖的 DLL 找不到）会被报告为加载失败。
 - 启动器**从不**对游戏里的插件调用 `FreeLibrary`。插件一直留到游戏退出。
 
+#### 在游戏启动之前加载：`load.wait: "premain"`
+
+给必须在游戏第一条指令、第一次内存分配之前就位的插件用：替换分配器的插件，或要挂钩启动代码的插件。需要启动器 0.1.15 或更新版本。
+
+```
+启动器以挂起方式启动游戏（唯一的线程还没有运行），并带上 STL_EARLY_PLUGINS=<id>,<id>
+   │
+   ├─ 按播放集里的顺序，对每个 premain 插件：
+   │     QueueUserAPC(LoadLibraryW, 游戏主线程, "<插件文件夹>\<dll>")
+   ├─ 恢复主线程
+   │     └─ 主线程在 ntdll 里完成启动的最后一步时，依次加载排好的 DLL，然后才进入游戏
+   │
+   └─ 启动器最多等 30 秒，等主线程把它们都处理完，再逐个检查模块
+之后其他插件按上面的流程加载
+```
+
+要记住的事实：
+
+- `DllMain` 运行在游戏的**主线程**上，在加载器锁内。此时 Windows 已经加载并初始化了 `stellaris.exe` 导入的 DLL（kernel32、系统和图形 DLL），
+  而**游戏自己的第一条指令还没有执行**：它的 C 运行时没有启动，游戏的构造函数一个都没有运行，游戏也没有分配过任何内存。Windows 可能已经在
+  进程里启动了加载器的工作线程，但它们不运行游戏代码。
+- 只有在这种情况下，`DllMain` 自己完成关键工作，而不是开线程：开线程会让游戏在钩子装好之前就启动。只做这一件事，耗时远低于 100 毫秒，其余的
+  （读设置、写日志、预留内存）交给线程。[6.1](#61-dllmain-要极简) 的其他规则仍然有效：不等待、不 `LoadLibrary`、不创建窗口、不调用游戏函数
+  （游戏的任何东西都还没有初始化）。
+- 所有 premain 插件的 `DllMain` 返回之前，游戏不会启动。不返回的 `DllMain` 会让游戏一直起不来；启动器 30 秒后报告，但无法挽回。
+- premain 插件**要么在游戏启动前加载，要么不加载**。排队失败或 `LoadLibraryW` 失败时，游戏照常启动，启动器报告原因，之后也不会再补加载。
+  `load.delay_ms` 被忽略。
+- **检查 `STL_EARLY_PLUGINS`。** 启动器把这个环境变量交给游戏：它在启动前加载的插件 id，用逗号分隔。0.1.15 之前的启动器不认识 `premain`，
+  会把它当作 `window`，晚加载这个插件；`stl inject` 也是晚加载。在变量里找不到自己 id 的插件**必须不**安装那些只在启动前才正确的东西：
+  在日志里写明，然后什么都不做。
+- 安全软件对这种加载方式（挂起启动进程、往里写内存、在它的线程上排队调用）盯得比普通方式更紧。如果某台机器上其他插件能加载、只有 premain
+  插件报告没加载，先查安全软件。
+
+```cpp
+// 启动器在游戏启动前加载了本插件时为 true
+static bool LoadedEarly(const wchar_t* id) {
+    wchar_t ids[2048];
+    DWORD n = GetEnvironmentVariableW(L"STL_EARLY_PLUGINS", ids, 2048);
+    if (n == 0 || n >= 2048) return false;
+    wchar_t* rest = nullptr;
+    for (wchar_t* t = wcstok_s(ids, L",", &rest); t; t = wcstok_s(nullptr, L",", &rest))
+        if (wcscmp(t, id) == 0) return true;
+    return false;
+}
+```
+
 ### 5.5 移除
 
 `stl plugin remove <id>` 或插件页的删除：先把文件夹改名再删除。游戏运行中、DLL 被占用时，移除整体失败、不留半截文件夹。链接的插件只是取消链接，文件夹不动。
@@ -306,6 +352,8 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     return TRUE;
 }
 ```
+
+`premain` 插件在 `DllMain` 里自己装钩子，除此之外什么都不做：见 [5.4](#在游戏启动之前加载loadwait-premain)。
 
 **必须不**在 `DllMain` 里：
 
@@ -783,7 +831,7 @@ greeting = hello
     "load": {
       "type": "object",
       "properties": {
-        "wait": { "enum": ["window", "none"] },
+        "wait": { "enum": ["window", "none", "premain"] },
         "delay_ms": { "type": "integer", "minimum": 0 }
       }
     },

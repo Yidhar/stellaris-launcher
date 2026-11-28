@@ -253,7 +253,8 @@ pub fn launch(game: &Game, store: &Store, opts: &Options, say: &mut dyn FnMut(&s
     if opts.dry_run {
         say(&format!("would start {} {}", exe.display(), args.join(" ")));
         for p in &to_load {
-            say(&format!("would load {} ({})", p.manifest.id, p.dll_path().display()));
+            let when = if p.manifest.load.is_premain() { "would load before the game starts:" } else { "would load" };
+            say(&format!("{when} {} ({})", p.manifest.id, p.dll_path().display()));
         }
         return Ok(report);
     }
@@ -263,10 +264,60 @@ pub fn launch(game: &Game, store: &Store, opts: &Options, say: &mut dyn FnMut(&s
         }
     }
 
+    // the plugins that load before the game starts (`load.wait: "premain"`), and the rest, each in the playset's order
+    let (early, to_load): (Vec<plugins::Plugin>, Vec<plugins::Plugin>) = to_load.into_iter().partition(|p| p.manifest.load.is_premain());
     let log = paths::app_data_dir()?.join("logs").join("game-stderr.log");
-    let pid = process::spawn(&exe, &args, &game.dir, &[("SteamAppId", "281990")], Some(&log))?;
-    report.pid = Some(pid);
-    say(&format!("started {} (pid {pid})", exe.file_name().unwrap_or_default().to_string_lossy()));
+    let exe_name = exe.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let pid = if early.is_empty() {
+        let pid = process::spawn(&exe, &args, &game.dir, &[("SteamAppId", "281990")], Some(&log))?;
+        report.pid = Some(pid);
+        say(&format!("started {exe_name} (pid {pid})"));
+        pid
+    } else {
+        // The game is started suspended, the plugins queued on its main thread, and then it runs. The game is told which plugins these are
+        // (STL_EARLY_PLUGINS): a plugin not named there was loaded late, by a launcher that does not know "premain", and must stay idle.
+        let ids = early.iter().map(|p| p.manifest.id.as_str()).collect::<Vec<_>>().join(",");
+        let mut suspended = process::spawn_suspended(&exe, &args, &game.dir, &[("SteamAppId", "281990"), (plugins::EARLY_ENV, &ids)], Some(&log))?;
+        let pid = suspended.pid();
+        report.pid = Some(pid);
+        let mut queued = Vec::new();
+        for p in &early {
+            let id = p.manifest.id.clone();
+            if p.manifest.load.delay_ms > 0 {
+                say(&format!("  plugin {id}: load.delay_ms means nothing before the game starts; ignored"));
+            }
+            match suspended.queue(&p.dll_path()) {
+                Ok(()) => queued.push(p),
+                Err(e) => {
+                    say(&format!("  plugin {id}: {e:#}"));
+                    report.failed_plugins.push((id, format!("{e:#}")));
+                }
+            }
+        }
+        // whatever went wrong above, the game runs: a plugin that is not there is reported, and what is done cannot be taken back
+        suspended.resume()?;
+        say(&format!("started {exe_name} (pid {pid}), {} plugin(s) before it", queued.len()));
+        let through = suspended.wait_loaded(Duration::from_secs(30));
+        for p in queued {
+            let id = p.manifest.id.clone();
+            let outcome = match &through {
+                Err(e) => Err(format!("{e:#}")),
+                Ok(()) if process::module_loaded(pid, &p.dll_path().to_string_lossy()) || process::module_loaded(pid, &p.manifest.dll) => Ok(()),
+                Ok(()) => Err("LoadLibraryW failed in the game (the DLL, or a DLL it needs, could not be loaded)".to_string()),
+            };
+            match outcome {
+                Ok(()) => {
+                    say(&format!("  plugin {id}: loaded before the game started"));
+                    report.injected.push(id);
+                }
+                Err(why) => {
+                    say(&format!("  plugin {id}: {why}"));
+                    report.failed_plugins.push((id, why));
+                }
+            }
+        }
+        pid
+    };
 
     let deadline = Instant::now() + opts.ready_timeout;
     for p in &to_load {

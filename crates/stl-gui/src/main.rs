@@ -3346,6 +3346,9 @@ impl App {
                                 if p.linked {
                                     chip(ui, tr(lang, "pl.linked"), PURPLE);
                                 }
+                                if p.manifest.load.is_premain() {
+                                    chip(ui, tr(lang, "pl.premain"), ORANGE).on_hover_text(tr(lang, "pl.premain_tip"));
+                                }
                                 match self.updates.found.get(&p.manifest.id) {
                                     Some(Ok(Some(a))) => {
                                         chip(ui, &tr_args(lang, "pl.update_available", &[&a.release.version]), BLUE);

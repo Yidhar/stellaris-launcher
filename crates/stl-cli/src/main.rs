@@ -1045,7 +1045,11 @@ fn run() -> Result<()> {
                 println!("  folder   {}{}", p.dir.display(), if p.linked { "  (linked)" } else { "" });
                 println!("  dll      {}  sha256 {}", m.dll, p.sha256().unwrap_or_else(|e| format!("({e})")));
                 println!("  builds   {}", if m.game.exe_timestamps.is_empty() { "not declared".to_string() } else { m.game.exe_timestamps.join(", ") });
-                println!("  loaded   {} after {} ms", if m.load.wait == "none" { "when the process starts" } else { "when the game window exists" }, m.load.delay_ms);
+                if m.load.is_premain() {
+                    println!("  loaded   before the game starts (on its main thread, before its first instruction)");
+                } else {
+                    println!("  loaded   {} after {} ms", if m.load.wait == "none" { "when the process starts" } else { "when the game window exists" }, m.load.delay_ms);
+                }
                 for s in &m.seed_files {
                     println!("  seeds    {} -> game folder/{}", s.from, s.to);
                 }
