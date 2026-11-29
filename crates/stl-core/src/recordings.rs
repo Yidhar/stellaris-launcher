@@ -6,6 +6,9 @@
 //! site check it. No account, token or machine id is sent; the site holds the bucket's keys. What was sent is remembered by file
 //! (`recordings-sent.json` in the launcher's folder), so nothing is sent twice, and the site answers `stored` for a file it has.
 //!
+//! Only recordings of the game builds the installed recorder is made for are sent (its manifest's `game.exe_timestamps`): recorders
+//! before 0.5.0 (Stellaris 4.5.3 and older) promised to keep recordings on the computer, so what they recorded stays there.
+//!
 //! On unless switched off: the store's `share_recordings` (None = yes), never with `STL_NO_RECORDINGS`, and in a development build only
 //! with `STL_RECORDINGS=1` (tests must not upload).
 
@@ -46,7 +49,8 @@ pub fn sharing() -> bool {
 struct Sent {
     size: u64,
     modified: u64,
-    /// `stored` (on the site), `empty` (no records, nothing sent), `refused` (the site would not take it)
+    /// `stored` (on the site), `empty` (no records, nothing sent), `kept` (an older recorder's, never sent), `refused` (not a
+    /// recording the site takes)
     outcome: String,
 }
 
@@ -119,6 +123,8 @@ pub enum Outcome {
     Stored,
     /// a header and no records
     Empty,
+    /// recorded in a game build the installed recorder is not made for (an older recorder's, which promised to keep it local)
+    Kept,
     /// no header naming the game build, or too large
     Refused(String),
 }
@@ -185,13 +191,16 @@ fn post(path: &str, body: &Value) -> Result<net::Answer> {
     Ok(a)
 }
 
-/// Sends one recording.
-pub fn upload(path: &Path, recorder_version: &str) -> Result<Outcome> {
+/// Sends one recording, when it was recorded in one of `builds` (`0x…`, any case).
+pub fn upload(path: &Path, recorder_version: &str, builds: &[String]) -> Result<Outcome> {
     let (exe, gz) = match prepare(path)? {
         Prepared::Ready(exe, gz) => (exe, gz),
         Prepared::Empty => return Ok(Outcome::Empty),
         Prepared::NoHeader => return Ok(Outcome::Refused("no recorder header naming the game build".into())),
     };
+    if !builds.iter().any(|b| b.trim().eq_ignore_ascii_case(&exe)) {
+        return Ok(Outcome::Kept);
+    }
     if gz.len() as u64 > MAX_BYTES {
         return Ok(Outcome::Refused(format!("{} MB compressed, more than the site takes", gz.len() / 1024 / 1024)));
     }
@@ -239,6 +248,8 @@ pub struct Summary {
     pub uploaded: usize,
     pub stored: usize,
     pub empty: usize,
+    /// an older recorder's, left on the computer
+    pub kept: usize,
     pub refused: usize,
     pub failed: usize,
     /// why the pass stopped early, or the last failure
@@ -265,7 +276,7 @@ pub fn upload_finished(say: &mut dyn FnMut(&str)) -> Result<Summary> {
             continue;
         }
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let outcome = match upload(&f, &plugin.manifest.version) {
+        let outcome = match upload(&f, &plugin.manifest.version, &plugin.manifest.game.exe_timestamps) {
             Ok(o) => o,
             Err(e) if e.downcast_ref::<Stop>().is_some() => {
                 say(&format!("{name}: {e}"));
@@ -291,6 +302,10 @@ pub fn upload_finished(say: &mut dyn FnMut(&str)) -> Result<Summary> {
             Outcome::Empty => {
                 s.empty += 1;
                 "empty"
+            }
+            Outcome::Kept => {
+                s.kept += 1;
+                "kept"
             }
             Outcome::Refused(why) => {
                 s.refused += 1;

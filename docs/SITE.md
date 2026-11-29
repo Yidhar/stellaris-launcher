@@ -78,6 +78,8 @@ site, which keeps them in a private bucket (the site's `docs/RECORDINGS.md`):
 - No account token or machine id is sent. The bucket's keys stay on the site's server.
 - What was dealt with is kept in `recordings-sent.json`, by file, size and modification time, so nothing is sent twice. Files with a header
   and no records are not sent. A file with no recorder header is refused, and so is one over 64 MB compressed.
+- Only files recorded in a game build the installed recorder's manifest lists (`game.exe_timestamps`) are sent. Recorders before 0.5.0
+  (Stellaris 4.5.3 and older) promised to keep recordings on the computer, so their files stay there (`kept`).
 - A `503` or `429` (not taking recordings, or enough for today) ends the pass. A network failure is tried again on the next pass.
 
 Settings → "Send stellaris-ai recorder recordings to stellarismod.com" (`share_recordings` in the store) or `STL_NO_RECORDINGS` turns it

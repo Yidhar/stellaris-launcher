@@ -1073,7 +1073,7 @@ fn run() -> Result<()> {
         },
         Cmd::Recordings => {
             let s = stl_core::recordings::upload_finished(&mut |line| println!("{line}"))?;
-            println!("sent {}, already on the site {}, empty {}, refused {}, failed {}", s.uploaded, s.stored, s.empty, s.refused, s.failed);
+            println!("sent {}, already on the site {}, empty {}, older recorder's (kept here) {}, refused {}, failed {}", s.uploaded, s.stored, s.empty, s.kept, s.refused, s.failed);
             if let Some(n) = s.note {
                 println!("{n}");
             }
