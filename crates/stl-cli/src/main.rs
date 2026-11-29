@@ -96,6 +96,8 @@ enum Cmd {
     },
     /// DLL plugins
     Plugins,
+    /// send the stellaris-ai recorder's finished recordings to stellarismod.com now (done in the background on every launch too)
+    Recordings,
     Plugin {
         #[command(subcommand)]
         command: PluginCmd,
@@ -1069,8 +1071,17 @@ fn run() -> Result<()> {
                 println!("{} {} in the playset {}", if on { "enabled" } else { "disabled" }, p.manifest.id, store.playsets[idx].name);
             }
         },
+        Cmd::Recordings => {
+            let s = stl_core::recordings::upload_finished(&mut |line| println!("{line}"))?;
+            println!("sent {}, already on the site {}, empty {}, refused {}, failed {}", s.uploaded, s.stored, s.empty, s.refused, s.failed);
+            if let Some(n) = s.note {
+                println!("{n}");
+            }
+        }
         Cmd::Launch { playset, no_plugins, no_notice, continue_last, alt, dry_run, force, timeout, args } => {
             let game = open_game(&cli, &store)?;
+            // last sessions' recordings go while the game starts; the command waits a little for them at the end
+            let sending = if *dry_run { None } else { stl_core::recordings::upload_in_background() };
             let opts = launch::Options {
                 playset: playset.clone(),
                 use_plugins: !*no_plugins,
@@ -1082,7 +1093,14 @@ fn run() -> Result<()> {
                 force: *force,
                 notice: (!*no_notice).then(|| launch::NoticeWords::for_launch(&store, &game)),
             };
-            let report = launch::launch(&game, &store, &opts, &mut |line| println!("{line}"))?;
+            let report = launch::launch(&game, &store, &opts, &mut |line| println!("{line}"));
+            if let Some(h) = sending {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while !h.is_finished() && std::time::Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            let report = report?;
             if !report.failed_plugins.is_empty() {
                 bail!("{} plugin(s) could not be loaded", report.failed_plugins.len());
             }

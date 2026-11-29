@@ -26,6 +26,7 @@ pub mod pe;
 pub mod pluginindex;
 pub mod plugins;
 pub mod process;
+pub mod recordings;
 pub mod saves;
 pub mod script;
 pub mod store;

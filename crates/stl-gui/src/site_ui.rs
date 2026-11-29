@@ -598,6 +598,22 @@ impl App {
             self.store.share_stats = if share { None } else { Some(false) };
             self.save();
         }
+        // the stellaris-ai recorder's recordings (stl_core::recordings)
+        let mut send = self.store.share_recordings != Some(false);
+        let mut changed = false;
+        glass(ui, 16.0, 0.0, |ui| {
+            let mut rows = Rows::new();
+            rows.row(ui, 48.0, 46.0, false, |ui| {
+                ui.label(t(lang, "recordings.share"));
+            }, |ui| {
+                changed = switch(ui, &mut send).changed();
+            });
+        });
+        theme::footnote(ui, t(lang, "recordings.hint"));
+        if changed {
+            self.store.share_recordings = if send { None } else { Some(false) };
+            self.save();
+        }
         if let Some(u) = reopen {
             open_link(&u);
         }

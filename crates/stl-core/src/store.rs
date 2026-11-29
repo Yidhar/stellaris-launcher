@@ -89,6 +89,9 @@ pub struct Store {
     /// count plugin downloads on stellarismod.com, anonymously (`site::count_plugin_download`); None = yes
     #[serde(default)]
     pub share_stats: Option<bool>,
+    /// send the stellaris-ai recorder's finished recordings to stellarismod.com, anonymously (`recordings`); None = yes
+    #[serde(default)]
+    pub share_recordings: Option<bool>,
     /// the plugin indexes (`plugins.jsonl` URLs) to read; None = the default one (`pluginindex::DEFAULT_INDEX`)
     #[serde(default)]
     pub plugin_indexes: Option<Vec<String>>,

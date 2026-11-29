@@ -59,6 +59,30 @@ every plugin installed (`pluginindex::install`: an index, a site link, a playset
 sent, signed in or not; a failure is ignored. Settings → "Count plugin downloads on stellarismod.com" (`share_stats` in the store) or
 `STL_NO_STATS` turns it off; a development build counts only with `STL_STATS=1`. The command line waits up to 3 s for a count to go out.
 
+## Recordings (stellaris-ai recorder)
+
+The stellaris-ai recorder plugin (id `stellaris-ai`) writes the player's own commands and event choices to `recordings\<date>_<time>.jsonl`
+in its folder, one file a game session. Chat and messages are never recorded. `recordings::upload_finished` sends the finished ones to the
+site, which keeps them in a private bucket (the site's `docs/RECORDINGS.md`):
+
+- When it runs: the window at start and every 5 minutes after, `stl launch` while the game starts (waiting up to 10 s at the end), and
+  `stl recordings` (at once, whatever the setting).
+- Which files count as finished: while `stellaris.exe` runs, its session's file (the newest) and any written in the last 10 minutes are
+  left for later.
+- How a file is sent:
+  - The launcher gzips it.
+  - `POST /api/v1/recordings` with `{size, sha256, exe_timestamp, recorder_version}`. The size and SHA-256 are the gzip file's.
+    `exe_timestamp` is the game build the file's header names.
+  - The answer is a presigned `PUT` bound to that size and checksum, or `stored` when the site has the file already.
+  - Then the launcher `PUT`s the file straight to R2 and calls `POST /api/v1/recordings/<id>/complete`.
+- No account token or machine id is sent. The bucket's keys stay on the site's server.
+- What was dealt with is kept in `recordings-sent.json`, by file, size and modification time, so nothing is sent twice. Files with a header
+  and no records are not sent. A file with no recorder header is refused, and so is one over 64 MB compressed.
+- A `503` or `429` (not taking recordings, or enough for today) ends the pass. A network failure is tried again on the next pass.
+
+Settings → "Send stellaris-ai recorder recordings to stellarismod.com" (`share_recordings` in the store) or `STL_NO_RECORDINGS` turns it
+off. A development build sends only with `STL_RECORDINGS=1`, and also takes a bucket on `http://127.0.0.1:` (a local stand-in).
+
 ## Testing
 
 `STL_SITE=http://127.0.0.1:<port>` points the launcher at a local copy of the site. `APPDATA` set to a temporary folder keeps the playsets

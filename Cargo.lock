@@ -2743,6 +2743,7 @@ version = "0.1.15"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
+ "flate2",
  "rusqlite",
  "serde",
  "serde_json",

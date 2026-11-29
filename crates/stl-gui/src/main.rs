@@ -826,6 +826,13 @@ impl App {
         } else if app.store.auto_update != Some(false) {
             app.check_self_update(false);
         }
+        // the recorder's finished recordings, now and every few minutes (a game closed since is then finished)
+        std::thread::spawn(|| loop {
+            if stl_core::recordings::sharing() {
+                let _ = stl_core::recordings::upload_finished(&mut |_| {});
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5 * 60));
+        });
         app
     }
 
