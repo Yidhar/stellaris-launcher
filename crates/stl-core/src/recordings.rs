@@ -6,8 +6,9 @@
 //! site check it. No account, token or machine id is sent; the site holds the bucket's keys. What was sent is remembered by file
 //! (`recordings-sent.json` in the launcher's folder), so nothing is sent twice, and the site answers `stored` for a file it has.
 //!
-//! Only recordings of the game builds the installed recorder is made for are sent (its manifest's `game.exe_timestamps`): recorders
-//! before 0.5.0 (Stellaris 4.5.3 and older) promised to keep recordings on the computer, so what they recorded stays there.
+//! Only recordings of Stellaris 4.6.0 and later are sent (a header's build at least `FIRST_SHARED_BUILD`; a build's PE timestamp only
+//! grows): recorders before 0.5.0 (Stellaris 4.5.3 and older) promised to keep recordings on the computer, so what they recorded stays
+//! there. A recording of an older 4.6 build is still sent after the recorder has moved on to a newer one.
 //!
 //! On unless switched off: the store's `share_recordings` (None = yes), never with `STL_NO_RECORDINGS`, and in a development build only
 //! with `STL_RECORDINGS=1` (tests must not upload).
@@ -114,6 +115,23 @@ pub fn exe_timestamp(first_line: &str) -> Option<String> {
     }
 }
 
+/// The first game build whose recordings are sent: Stellaris 4.6.0, recorder 0.5.0.
+pub const FIRST_SHARED_BUILD: u32 = 0x6AF6_BDEC;
+
+/// Whether a recording of this build (`0x…`) is sent: 4.6.0 and later.
+pub fn shared_build(exe: &str) -> bool {
+    let hex = exe.trim().trim_start_matches("0x").trim_start_matches("0X");
+    u32::from_str_radix(hex, 16).is_ok_and(|b| b >= FIRST_SHARED_BUILD)
+}
+
+/// The build a recording's first line names, without reading the rest.
+fn header_build(path: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(path).ok()?).read_line(&mut line).ok()?;
+    exe_timestamp(&line)
+}
+
 /// What became of one file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -123,7 +141,7 @@ pub enum Outcome {
     Stored,
     /// a header and no records
     Empty,
-    /// recorded in a game build the installed recorder is not made for (an older recorder's, which promised to keep it local)
+    /// recorded before Stellaris 4.6.0 (an older recorder's, which promised to keep it local)
     Kept,
     /// no header naming the game build, or too large
     Refused(String),
@@ -191,16 +209,16 @@ fn post(path: &str, body: &Value) -> Result<net::Answer> {
     Ok(a)
 }
 
-/// Sends one recording, when it was recorded in one of `builds` (`0x…`, any case).
-pub fn upload(path: &Path, recorder_version: &str, builds: &[String]) -> Result<Outcome> {
+/// Sends one recording, when it was recorded in Stellaris 4.6.0 or later (`shared_build`).
+pub fn upload(path: &Path, recorder_version: &str) -> Result<Outcome> {
+    if header_build(path).is_some_and(|b| !shared_build(&b)) {
+        return Ok(Outcome::Kept);
+    }
     let (exe, gz) = match prepare(path)? {
         Prepared::Ready(exe, gz) => (exe, gz),
         Prepared::Empty => return Ok(Outcome::Empty),
         Prepared::NoHeader => return Ok(Outcome::Refused("no recorder header naming the game build".into())),
     };
-    if !builds.iter().any(|b| b.trim().eq_ignore_ascii_case(&exe)) {
-        return Ok(Outcome::Kept);
-    }
     if gz.len() as u64 > MAX_BYTES {
         return Ok(Outcome::Refused(format!("{} MB compressed, more than the site takes", gz.len() / 1024 / 1024)));
     }
@@ -272,11 +290,12 @@ pub fn upload_finished(say: &mut dyn FnMut(&str)) -> Result<Summary> {
         let Ok(meta) = std::fs::metadata(&f) else { continue };
         let key = f.to_string_lossy().to_string();
         let now = Sent { size: meta.len(), modified: modified_secs(&meta), outcome: String::new() };
-        if ledger.files.get(&key).is_some_and(|d| d.size == now.size && d.modified == now.modified) {
+        // `kept` is looked at again: launcher 0.1.16 kept a build its recorder had moved on from (an older 4.6), which is sent now
+        if ledger.files.get(&key).is_some_and(|d| d.size == now.size && d.modified == now.modified && d.outcome != "kept") {
             continue;
         }
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let outcome = match upload(&f, &plugin.manifest.version, &plugin.manifest.game.exe_timestamps) {
+        let outcome = match upload(&f, &plugin.manifest.version) {
             Ok(o) => o,
             Err(e) if e.downcast_ref::<Stop>().is_some() => {
                 say(&format!("{name}: {e}"));
@@ -344,6 +363,10 @@ mod tests {
         assert_eq!(exe_timestamp(r#"{"seq":1}"#), None);
         assert_eq!(exe_timestamp("not json"), None);
         assert_eq!(exe_timestamp(r#"{"header":{"exe_timestamp":99999999999}}"#), None);
+        // 4.5.3 (recorder 0.3.0) stays; 4.6.0, 4.6.1 and later go
+        assert!(!shared_build("0x6AE49C1B"));
+        assert!(shared_build("0x6AF6BDEC") && shared_build("0x6b07cc2b") && shared_build("0xFFFFFFFF"));
+        assert!(!shared_build("nonsense"));
     }
 
     #[test]
