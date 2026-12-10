@@ -2390,48 +2390,58 @@ impl App {
             let room_below = screen.bottom() - 66.0 - trigger.rect.bottom();
             let room_above = trigger.rect.top() - 42.0;
             let (above, room) = if room_below >= room_above { (false, room_below) } else { (true, room_above) };
-            let list_h = (room - 90.0).clamp(120.0, 300.0);
+            let has_search = self.store.playsets.len() > 6;
+            let q = self.playset_filter.to_lowercase();
+            let matched_count = self.store.playsets.iter()
+                .filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q))
+                .count();
+            let overhead = if has_search { 64.0 } else { 24.0 };
+            let max_list_h = (room - overhead).clamp(120.0, 650.0);
+            let list_h = (matched_count as f32 * 50.0).min(max_list_h);
             theme::menu_on(ui, popup_id, &trigger, trigger.rect.width(), above, |ui| {
-                if self.store.playsets.len() > 6 {
+                if has_search {
                     let r = theme::search_field(ui, &mut self.playset_filter, tr(lang, "mods.search"), ui.available_width());
                     if std::mem::take(&mut self.focus_playset_filter) {
                         r.request_focus();
                     }
                     ui.add_space(6.0);
                 }
-                let q = self.playset_filter.to_lowercase();
-                let mut shown = 0;
-                egui::ScrollArea::vertical().id_salt("playset-popup-scroll").max_height(list_h).auto_shrink([true, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let mut rows = Rows::new();
-                    for (i, p) in self.store.playsets.iter().enumerate() {
-                        if !q.is_empty() && !p.name.to_lowercase().contains(&q) {
-                            continue;
-                        }
-                        shown += 1;
-                        if i == active {
-                            rows.highlight_next();
-                        }
-                        let mods_on = p.mods.iter().filter(|m| m.enabled).count().to_string();
-                        let plugins_on = p.plugins.iter().filter(|x| x.enabled).count().to_string();
-                        let r = rows.row(ui, 50.0, 24.0, true, |ui| {
-                            stack(ui, 50.0, 38.0, |ui| {
-                                ui.add(egui::Label::new(RichText::new(&p.name).size(15.0).family(bold())).truncate());
-                                ui.label(RichText::new(tr_args(lang, "ps.counts", &[&mods_on, &plugins_on])).size(12.0).color(SECONDARY));
-                            });
-                        }, |ui| {
-                            if i == active {
-                                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                                Icon::Check.draw(ui.painter(), r.center(), 18.0, BLUE, 2.2);
+                if matched_count > 0 {
+                    egui::ScrollArea::vertical()
+                        .id_salt("playset-popup-scroll")
+                        .min_scrolled_height(list_h)
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let mut rows = Rows::new();
+                            for (i, p) in self.store.playsets.iter().enumerate() {
+                                if !q.is_empty() && !p.name.to_lowercase().contains(&q) {
+                                    continue;
+                                }
+                                if i == active {
+                                    rows.highlight_next();
+                                }
+                                let mods_on = p.mods.iter().filter(|m| m.enabled).count().to_string();
+                                let plugins_on = p.plugins.iter().filter(|x| x.enabled).count().to_string();
+                                let r = rows.row(ui, 50.0, 24.0, true, |ui| {
+                                    stack(ui, 50.0, 38.0, |ui| {
+                                        ui.add(egui::Label::new(RichText::new(&p.name).size(15.0).family(bold())).truncate());
+                                        ui.label(RichText::new(tr_args(lang, "ps.counts", &[&mods_on, &plugins_on])).size(12.0).color(SECONDARY));
+                                    });
+                                }, |ui| {
+                                    if i == active {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                                        Icon::Check.draw(ui.painter(), r.center(), 18.0, BLUE, 2.2);
+                                    }
+                                });
+                                if r.clicked() {
+                                    acts.push(Act::SetActive(i));
+                                    ui.memory_mut(|m| m.close_popup());
+                                }
                             }
                         });
-                        if r.clicked() {
-                            acts.push(Act::SetActive(i));
-                            ui.memory_mut(|m| m.close_popup());
-                        }
-                    }
-                });
-                if shown == 0 {
+                } else {
                     ui.add_space(8.0);
                     ui.label(RichText::new("—").color(SECONDARY));
                 }
