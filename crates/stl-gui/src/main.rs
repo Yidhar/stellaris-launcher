@@ -308,6 +308,7 @@ enum Act {
     ChangeGameDir,
     UseGameDir(String),
     Open(String),
+    OpenModFolder(String),
     CreateMod,
     RescanMods,
     RescanPlugins,
@@ -612,6 +613,17 @@ fn open_link(url: &str) {
     use std::os::windows::process::CommandExt;
     if url.starts_with("http://") || url.starts_with("https://") {
         let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn();
+    }
+}
+
+fn open_mod_folder(m: &Mod) {
+    use std::os::windows::process::CommandExt;
+    if let Some(p) = m.path.as_ref().filter(|p| p.is_dir()) {
+        let _ = std::process::Command::new("explorer").arg(p).spawn();
+    } else if let Some(a) = m.archive.as_ref().filter(|a| a.is_file()) {
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", a.display())).spawn();
+    } else if m.file.exists() {
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", m.file.display())).spawn();
     }
 }
 
@@ -1991,6 +2003,11 @@ impl App {
                 self.load_news_local();
             }
             Act::Open(url) => open_link(&url),
+            Act::OpenModFolder(id) => {
+                if let Some(m) = self.mods.iter().find(|x| x.id == id) {
+                    open_mod_folder(m);
+                }
+            }
             Act::CreateMod => {
                 let (Ok(g), Some(f)) = (&self.game, &mut self.make) else { return };
                 let new = modmake::NewMod {
@@ -2988,6 +3005,7 @@ impl App {
         }
         if let Some((id, at, button)) = self.ps_menu.clone() {
             let index = self.store.playsets[active].mods.iter().position(|x| x.id == id);
+            let has_local = self.mods.iter().any(|x| x.id == id);
             let shown_menu = theme::menu_at(ui, menu_id, at, button, 200.0, |ui| {
                 if let Some(i) = index {
                     if i > 0 && theme::menu_item(ui, tr(lang, "ps.move_up"), false).clicked() {
@@ -3001,6 +3019,9 @@ impl App {
                     }
                     if i + 1 < total && theme::menu_item(ui, tr(lang, "ps.to_bottom"), false).clicked() {
                         acts.push(Act::ModMoveTo(i, total));
+                    }
+                    if has_local && theme::menu_item(ui, tr(lang, "ps.show_in_folder"), false).clicked() {
+                        acts.push(Act::OpenModFolder(id.clone()));
                     }
                     if theme::menu_item(ui, tr(lang, "mods.remove"), false).clicked() {
                         acts.push(Act::ModRemove(i));
