@@ -10,7 +10,8 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DuplicateHandle, GetHandleInformation, SetHandleInformation, DUPLICATE_SAME_ACCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    CloseHandle, DuplicateHandle, GetHandleInformation, GetLastError, SetHandleInformation, DUPLICATE_SAME_ACCESS, ERROR_BAD_LENGTH, HANDLE,
+    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
@@ -62,10 +63,20 @@ pub fn find_processes(exe_name: &str) -> Vec<u32> {
 pub fn modules(pid: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-        if snap == INVALID_HANDLE_VALUE {
-            return out;
-        }
+        // While the process is loading DLLs (a game that starts) the snapshot fails now and then with ERROR_BAD_LENGTH: its list changed
+        // while it was read. Windows' documentation says to ask again; taken as "no modules", a loaded plugin would be reported as missing.
+        let mut tries = 0;
+        let snap = loop {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+            if snap != INVALID_HANDLE_VALUE {
+                break snap;
+            }
+            tries += 1;
+            if GetLastError() != ERROR_BAD_LENGTH || tries >= 50 {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
         let mut e: MODULEENTRY32W = std::mem::zeroed();
         e.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
         let mut ok = Module32FirstW(snap, &mut e);
