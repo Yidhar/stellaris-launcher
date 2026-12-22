@@ -986,6 +986,8 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    /// three dots: more actions
+    More,
 }
 
 impl Icon {
@@ -1053,6 +1055,11 @@ impl Icon {
                 closed(vec![at(-0.27, -0.24), at(0.27, -0.24), at(0.21, 0.38), at(-0.21, 0.38)]);
                 line(vec![at(-0.07, -0.08), at(-0.06, 0.24)]);
                 line(vec![at(0.07, -0.08), at(0.06, 0.24)]);
+            }
+            Icon::More => {
+                for x in [-0.3, 0.0, 0.3] {
+                    p.circle_filled(at(x, 0.0), width * 0.85, color);
+                }
             }
             Icon::Info => {
                 p.circle_stroke(c, 0.4 * s, st);

@@ -308,6 +308,8 @@ enum Act {
     ChangeGameDir,
     UseGameDir(String),
     Open(String),
+    /// a mod (its id) in the file manager
+    ShowMod(String),
     CreateMod,
     RescanMods,
     RescanPlugins,
@@ -494,7 +496,9 @@ struct App {
     /// counts the drags: the rows' sliding is keyed by it, so that after a drop they start still at their new places
     ps_drag_gen: u64,
     /// the mod (its id) whose right-click menu is open, and where
-    ps_menu: Option<(String, egui::Pos2, Rect)>,
+    ps_menu: Option<ModMenu>,
+    /// the same on the Mods page
+    lib_menu: Option<ModMenu>,
     /// how much room each mod takes (by id), worked out in the background
     mod_sizes: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     mod_sizes_started: bool,
@@ -615,6 +619,37 @@ fn open_link(url: &str) {
     }
 }
 
+/// Opens a folder in Explorer, or a file's folder with the file selected.
+fn show_in_explorer(place: &mods::Place) {
+    use std::os::windows::process::CommandExt;
+    // quoted by hand: Explorer splits its command line at commas and wants /select,"…" with the quotes just there
+    let arg = match place {
+        mods::Place::Folder(p) => format!("\"{}\"", p.display()),
+        mods::Place::File(p) => format!("/select,\"{}\"", p.display()),
+    };
+    let _ = std::process::Command::new("explorer").raw_arg(arg).spawn();
+}
+
+/// The menu items that lead to a mod outside the launcher: its folder, and its Workshop page when it has one.
+fn mod_place_items(ui: &mut Ui, lang: Lang, m: &Mod, acts: &Acts) {
+    if theme::menu_item(ui, tr(lang, "mods.show_folder"), false).clicked() {
+        acts.push(Act::ShowMod(m.id.clone()));
+    }
+    if let Some(id) = mods::workshop_id(m) {
+        if theme::menu_item(ui, tr(lang, "mods.open_workshop"), false).clicked() {
+            acts.push(Act::Open(stl_core::workshop::item_url(id)));
+        }
+    }
+}
+
+/// Where a mod's menu opens: at the pointer (a right click), or under its "more" button. `(mod id, corner, the button)`
+type ModMenu = (String, egui::Pos2, Rect);
+const MOD_MENU_W: f32 = 230.0;
+
+fn menu_under(id: &str, button: Rect) -> ModMenu {
+    (id.to_string(), pos2(button.right() - MOD_MENU_W, button.bottom() + 4.0), button)
+}
+
 impl App {
     fn new(ctx: &egui::Context) -> App {
         let store = Store::load().unwrap_or_else(|e| {
@@ -645,6 +680,7 @@ impl App {
             ps_drag: None,
             ps_drag_gen: 0,
             ps_menu: None,
+            lib_menu: None,
             mod_sizes: Default::default(),
             mod_sizes_started: false,
             dev_drag: None,
@@ -788,6 +824,12 @@ impl App {
                 // development: the right-click menu of the n-th mod, open at a point
                 if let Some(m) = app.store.playsets.get(app.store.active_index()).and_then(|p| p.mods.get(v.parse::<usize>().unwrap_or(0))) {
                     app.ps_menu = Some((m.id.clone(), pos2(900.0, 300.0), Rect::NOTHING));
+                    app.dev_menu = true;
+                }
+            } else if let Some(v) = a.strip_prefix("--lib-menu=") {
+                // development: the menu of the n-th mod on the Mods page
+                if let Some(m) = app.mods.get(v.parse::<usize>().unwrap_or(0)) {
+                    app.lib_menu = Some((m.id.clone(), pos2(700.0, 250.0), Rect::NOTHING));
                     app.dev_menu = true;
                 }
             } else if let Some(v) = a.strip_prefix("--drag-demo=") {
@@ -1991,6 +2033,11 @@ impl App {
                 self.load_news_local();
             }
             Act::Open(url) => open_link(&url),
+            Act::ShowMod(id) => {
+                if let Some(m) = self.mods.iter().find(|m| m.id == id) {
+                    show_in_explorer(&mods::place(m));
+                }
+            }
             Act::CreateMod => {
                 let (Ok(g), Some(f)) = (&self.game, &mut self.make) else { return };
                 let new = modmake::NewMod {
@@ -2816,7 +2863,7 @@ impl App {
         let all_tools = self.dev_row_tools;
         let mut to_s: Option<usize> = None;
         let mut drag_start: Option<PsDrag> = None;
-        let mut menu_open: Option<(String, egui::Pos2, Rect)> = None;
+        let mut menu_open: Option<ModMenu> = None;
         let mut floated = false;
         plain_rows(ui, "ps-mods", ROW_H, shown.len(), |ui, range| {
             let top0 = ui.cursor().top() - range.start as f32 * ROW_H;
@@ -2875,7 +2922,7 @@ impl App {
                     menu_open = pointer.map(|p| (m.id.clone(), p, Rect::from_center_size(p, vec2(16.0, 16.0))));
                 }
                 let row_top = rect.top();
-                theme::row_contents(ui, rect, egui::Id::new(("ps-row", &m.id)), layer, 300.0, |ui| {
+                theme::row_contents(ui, rect, egui::Id::new(("ps-row", &m.id)), layer, 338.0, |ui| {
                     // the first column: the place in the order, or (under the pointer) the handle that drags the row
                     let (col, _) = ui.allocate_exact_size(vec2(28.0, ROW_H), Sense::hover());
                     let grip = ui.interact(col.shrink2(vec2(0.0, 12.0)), egui::Id::new(("ps-grip", &m.id)), Sense::drag());
@@ -2918,11 +2965,16 @@ impl App {
                         ui.new_child(UiBuilder::new().max_rect(col).layout(Layout::right_to_left(Align::Center)))
                             .add(egui::Label::new(RichText::new(meta.join("  ·  ")).size(12.0).color(theme::TERTIARY)).truncate());
                     }
-                    // remove: the red bin of the playset list, shown while the pointer is on the row (its room is kept)
+                    // more (the right-click menu) and remove (the red bin of the playset list), shown while the pointer is on the row (their
+                    // room is kept)
                     ui.scope(|ui| {
                         ui.set_opacity(handle_t);
                         if handle_t < 0.5 {
                             ui.disable();
+                        }
+                        let more = circle_button(ui, Icon::More, theme::white(18), LABEL, true).on_hover_text(tr(lang, "mods.more"));
+                        if more.clicked() {
+                            menu_open = Some(menu_under(&m.id, more.rect));
                         }
                         if theme::delete_button(ui, false, "").on_hover_text(tr(lang, "mods.remove")).clicked() {
                             acts.push(Act::ModRemove(i));
@@ -2988,7 +3040,10 @@ impl App {
         }
         if let Some((id, at, button)) = self.ps_menu.clone() {
             let index = self.store.playsets[active].mods.iter().position(|x| x.id == id);
-            let shown_menu = theme::menu_at(ui, menu_id, at, button, 200.0, |ui| {
+            let shown_menu = theme::menu_at(ui, menu_id, at, button, MOD_MENU_W, |ui| {
+                if let Some(m) = self.mods.iter().find(|x| x.id == id) {
+                    mod_place_items(ui, lang, m, acts);
+                }
                 if let Some(i) = index {
                     if i > 0 && theme::menu_item(ui, tr(lang, "ps.move_up"), false).clicked() {
                         acts.push(Act::ModMove(i, -1));
@@ -3137,6 +3192,7 @@ impl App {
             _ => {}
         }
         let total = shown.len();
+        let mut menu_open: Option<ModMenu> = None;
         let rect = ui.available_rect_before_wrap();
         glass_pane(ui, rect, theme::RADIUS, 18.0, |ui| {
             // a row of a fixed height, so that everything in it is centred on one line (a growing row centres the first items too high)
@@ -3225,7 +3281,7 @@ impl App {
                     let name_color = if m.problem.is_some() { RED } else { LABEL };
                     let cover = if compact { None } else { self.mod_covers.entry(m.id.clone()).or_insert_with(|| mods::thumbnail(m)).clone() };
                     let cover_tex = cover.as_ref().and_then(|p| self.assets.image(p, 160)).map(|t| (t.handle.id(), t.size));
-                    rows.row(ui, row_h, 68.0, false, |ui| {
+                    let row = rows.row(ui, row_h, 106.0, false, |ui| {
                         if !compact {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(row_h - 14.0), Sense::hover());
                             match cover_tex {
@@ -3253,17 +3309,48 @@ impl App {
                         } else if circle_button(ui, Icon::Plus, BLUE.gamma_multiply(0.35), BLUE, true).on_hover_text(tr(lang, "mods.add")).clicked() {
                             acts.push(Act::ModAdd(m.id.clone()));
                         }
-                        if own {
-                            ui.add_space(8.0);
-                            if circle_button(ui, Icon::Upload, theme::white(26), LABEL, true).on_hover_text(tr(lang, "mods.upload")).clicked() {
-                                acts.push(Act::OpenUpload(m.id.clone()));
-                            }
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let more = circle_button(ui, Icon::More, Color32::TRANSPARENT, SECONDARY, true).on_hover_text(tr(lang, "mods.more"));
+                        if more.clicked() {
+                            menu_open = Some(menu_under(&m.id, more.rect));
+                        }
+                        if own && circle_button(ui, Icon::Upload, theme::white(26), LABEL, true).on_hover_text(tr(lang, "mods.upload")).clicked() {
+                            acts.push(Act::OpenUpload(m.id.clone()));
                         }
                     });
+                    // a right click anywhere on the row (what is on it only takes the left button)
+                    let at = ui.input(|x| x.pointer.secondary_clicked().then(|| x.pointer.interact_pos()).flatten());
+                    if let Some(p) = at.filter(|p| row.rect.contains(*p) && ui.clip_rect().contains(*p) && ui.is_enabled()) {
+                        menu_open = Some((m.id.clone(), p, Rect::from_center_size(p, vec2(16.0, 16.0))));
+                    }
                 }
             });
         });
         ui.advance_cursor_after_rect(rect);
+        let menu_id = egui::Id::new("mods-row-menu");
+        if self.lib_menu.is_some() && std::mem::take(&mut self.dev_menu) {
+            ui.memory_mut(|mem| mem.open_popup(menu_id));
+        }
+        if let Some(m) = menu_open {
+            self.lib_menu = Some(m);
+            ui.memory_mut(|mem| mem.open_popup(menu_id));
+        }
+        if let Some((id, at, button)) = self.lib_menu.clone() {
+            let shown_menu = theme::menu_at(ui, menu_id, at, button, MOD_MENU_W, |ui| {
+                let Some(m) = self.mods.iter().find(|x| x.id == id) else { return };
+                mod_place_items(ui, lang, m, &acts);
+                if self.store.playsets[active].mod_pos(&m.id).is_some() {
+                    if theme::menu_item(ui, tr(lang, "mods.remove"), false).clicked() {
+                        acts.push(Act::ModDrop(m.id.clone()));
+                    }
+                } else if theme::menu_item(ui, tr(lang, "mods.add"), false).clicked() {
+                    acts.push(Act::ModAdd(m.id.clone()));
+                }
+            });
+            if shown_menu.is_none() {
+                self.lib_menu = None;
+            }
+        }
         self.acts.extend(acts.take());
     }
 

@@ -99,6 +99,38 @@ pub fn parse_descriptor(file: &Path, text: &str, data_dir: &Path) -> Mod {
     }
 }
 
+/// Where a mod is, for the file manager.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    /// its content folder, to open
+    Folder(PathBuf),
+    /// a file to show selected in its folder: the mod's zip, or its descriptor when the content is not there
+    File(PathBuf),
+}
+
+/// Where a mod is: its content folder, else its zip, else its descriptor (which is what there is to look at when the content is gone).
+pub fn place(m: &Mod) -> Place {
+    // components(): one kind of separator, none at the end (a descriptor may say "D:/mods/x/"; Explorer takes neither well)
+    let plain = |p: &Path| p.components().collect::<PathBuf>();
+    if let Some(p) = m.path.as_ref().filter(|p| p.is_dir()) {
+        return Place::Folder(plain(p));
+    }
+    if let Some(a) = m.archive.as_ref().filter(|a| a.is_file()) {
+        return Place::File(plain(a));
+    }
+    Place::File(plain(&m.file))
+}
+
+/// The Workshop item of a mod: a subscribed one's by its descriptor's name, a local one's by the `remote_file_id` its upload wrote.
+pub fn workshop_id(m: &Mod) -> Option<u64> {
+    match m.kind {
+        Kind::ParadoxMods => None,
+        Kind::Workshop => crate::site::workshop_of(&m.id).or_else(|| m.remote_file_id.as_deref()?.trim().parse().ok()),
+        Kind::Local => m.remote_file_id.as_deref()?.trim().parse().ok(),
+    }
+    .filter(|&id| id != 0)
+}
+
 /// Every descriptor of the mod folder, sorted by name.
 pub fn scan(data_dir: &Path) -> Vec<Mod> {
     let mod_dir = data_dir.join("mod");
@@ -199,6 +231,32 @@ mod tests {
         let local = parse_descriptor(&data.join("mod").join("mine.mod"), "name=\"Mine\"\npath=\"mod/mine\"\n", data);
         assert_eq!(local.kind, Kind::Local);
         assert_eq!(local.path.as_deref(), Some(data.join(r"mod\mine").as_path()));
+    }
+
+    #[test]
+    fn tells_where_a_mod_is() {
+        let t = std::env::temp_dir().join(format!("stl-test-place-{}", std::process::id()));
+        let content = t.join("mod").join("my mod, really");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(t.join("mod").join("a.zip"), b"zip").unwrap();
+        let read = |name: &str, text: &str| parse_descriptor(&t.join("mod").join(name), text, &t);
+        // a relative path with the slashes and the end the game's own launcher writes
+        let m = read("a.mod", "name=\"A\"\npath=\"mod/my mod, really/\"\nremote_file_id=\"42\"");
+        assert_eq!(place(&m), Place::Folder(content.clone()));
+        // (paths compare equal whatever their separators and end: the text is what Explorer gets)
+        let Place::Folder(p) = place(&m) else { panic!() };
+        assert_eq!(p.to_string_lossy(), content.to_string_lossy());
+        assert_eq!(workshop_id(&m), Some(42));
+        let m = read("b.mod", "name=\"B\"\narchive=\"mod/a.zip\"");
+        assert_eq!(place(&m), Place::File(t.join("mod").join("a.zip")));
+        assert_eq!(workshop_id(&m), None);
+        // the content is gone: the descriptor
+        let m = read("ugc_7.mod", "name=\"C\"\npath=\"mod/gone\"");
+        assert_eq!(place(&m), Place::File(t.join("mod").join("ugc_7.mod")));
+        assert_eq!(workshop_id(&m), Some(7));
+        // Paradox Mods ids are not the Workshop's
+        assert_eq!(workshop_id(&read("pdx_9.mod", "name=\"D\"\nremote_file_id=\"9\"")), None);
+        let _ = std::fs::remove_dir_all(&t);
     }
 }
 
