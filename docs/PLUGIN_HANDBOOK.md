@@ -140,7 +140,7 @@ Documents\Paradox Interactive\Stellaris\
       <yours>.dll               the main DLL (MUST); DLLs it needs sit beside it
       defaults\                 the default versions of the settings files (read-only, replaced by an update)
       data\                     the plugin's own read-only data (MAY)
-      config\                   the user's settings (made and edited by the launcher; kept by an update)
+      config\                   the user's settings (made and edited by the launcher; an update keeps them, see 8.1)
       logs\                     where the plugin writes its logs (MAY)
 ```
 
@@ -148,7 +148,7 @@ Its contents belong to one of two owners:
 
 | The plugin package (replaced whole by an update) | The user (kept by an update, never shipped) |
 |---|---|
-| `stl-plugin.json`, the DLL, `defaults\`, `data\`, other shipped files | `config\` (kept as it is by an update), `logs\` |
+| `stl-plugin.json`, the DLL, `defaults\`, `data\`, other shipped files | `config\` (an update only adds to it, see [8.1](#81-where-they-live-and-how-they-are-made)), `logs\` |
 
 Rules:
 
@@ -215,6 +215,7 @@ Unknown fields are ignored, which leaves room for later versions; do not use tha
 | `default` | a file in the plugin folder, e.g. `defaults/x.ini`. When `config\` lacks the file, the launcher copies it from here |
 | `title` | what the settings editor calls the file; the file name when empty |
 | `substitute` | `true`: while copying the default, replace `{plugin_dir}` and `{config_dir}` with the actual absolute paths |
+| `revision` | an integer, 0 when absent. Raising it replaces the user's file by the new default, once ([8.1](#81-where-they-live-and-how-they-are-made)). Launchers up to 0.1.19 ignore it |
 
 Files in `config\` that are not declared are shown in the editor too (after the declared ones), so settings files the plugin writes at run
 time can be edited as well.
@@ -246,7 +247,7 @@ On install, the file `dll` names must exist; when installing an update, the `id`
 Installing over an existing plugin (updates included) is **atomic**:
 
 1. the new version is prepared completely in `plugins\.<id>.new\`;
-2. the installed `config\` is copied into it (the user's settings win over the new defaults), then missing settings files are made;
+2. the installed `config\` is copied into it and brought up to date with the new defaults ([8.1](#81-where-they-live-and-how-they-are-made));
 3. the old folder is swapped for the new one by renaming.
 
 While the game runs it holds the old DLL, so the rename fails: the installed version and its settings stay **exactly as they were**, and the
@@ -489,8 +490,16 @@ its own check still protects the game.
 ### 8.1 Where they live, and how they are made
 
 - The user's settings are in `<plugin folder>\config\`, and the plugin **MUST** read them from there.
-- Defaults go in `defaults\` and are declared in the manifest's `config`. On install, on update and before each launch the launcher makes the
-  files missing from `config\`; **an existing file is never overwritten**.
+- Defaults go in `defaults\` and are declared in the manifest's `config`. The launcher brings `config\` up to date with
+  them on install, on update, when the settings window opens and before each launch (launchers up to 0.1.19 only make missing files):
+  1. a missing file is made from its default;
+  2. a file whose `revision` was raised is copied to `config\backup\` and **replaced whole** by the default, once per revision;
+  3. in an ini file (`.ini`, `.cfg`, `.conf`), keys the default has and the user's file lacks are added with the comment above them, and a
+     value the user never changed follows when the default changes. **A value the user changed is never touched**, nor is anything else in
+     the file. Other formats (JSON and so on) are only made when missing.
+- So a new option needs nothing but a line in `defaults\`. Raise `revision` **only** when old settings do harm (a value that makes the game
+  stutter, an option whose meaning changed): it costs every user their own settings, who then have to set them again from the backup.
+- A file set to read-only is left alone, and the launcher says so. In a linked folder nothing is replaced (step 2); the rest applies.
 - If a file is missing (the plugin was injected by hand, say), the plugin **MUST** run with built-in defaults.
 
 ### 8.2 Encoding and format
@@ -898,7 +907,8 @@ Point your editor at this schema for `stl-plugin.json` to get completion and che
           "file": { "type": "string", "pattern": "^[^\\\\/]+$" },
           "default": { "type": "string" },
           "title": { "type": "string" },
-          "substitute": { "type": "boolean" }
+          "substitute": { "type": "boolean" },
+          "revision": { "type": "integer", "minimum": 0 }
         }
       }
     },

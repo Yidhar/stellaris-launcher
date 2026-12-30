@@ -35,7 +35,7 @@ pub struct Text {
     pub crlf: bool,
 }
 
-fn ansi_to_string(bytes: &[u8]) -> Option<String> {
+pub(crate) fn ansi_to_string(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() {
         return Some(String::new());
     }
@@ -70,8 +70,9 @@ fn string_to_ansi(s: &str) -> Result<Vec<u8>> {
     }
 }
 
-pub fn decode(bytes: &[u8]) -> Text {
-    let (text, encoding) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+/// The text as it is in the file, line ends included.
+pub fn decode_raw(bytes: &[u8]) -> (String, Encoding) {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         (String::from_utf8_lossy(rest).to_string(), Encoding::Utf8Bom)
     } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         (String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()), Encoding::Utf16Le)
@@ -85,19 +86,31 @@ pub fn decode(bytes: &[u8]) -> Text {
                 None => (String::from_utf8_lossy(bytes).to_string(), Encoding::Utf8),
             },
         }
-    };
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Text {
+    let (text, encoding) = decode_raw(bytes);
     let crlf = text.contains("\r\n");
     Text { text: text.replace("\r\n", "\n"), encoding, crlf }
 }
 
 pub fn encode(t: &Text) -> Result<Vec<u8>> {
-    let body = if t.crlf { t.text.replace('\n', "\r\n") } else { t.text.clone() };
-    Ok(match t.encoding {
-        Encoding::Utf8 => body.into_bytes(),
+    if t.crlf {
+        encode_raw(&t.text.replace('\n', "\r\n"), t.encoding)
+    } else {
+        encode_raw(&t.text, t.encoding)
+    }
+}
+
+/// The text as bytes, its line ends as they are.
+pub fn encode_raw(body: &str, encoding: Encoding) -> Result<Vec<u8>> {
+    Ok(match encoding {
+        Encoding::Utf8 => body.as_bytes().to_vec(),
         Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF][..], body.as_bytes()].concat(),
         Encoding::Utf16Le => [0xFF, 0xFE].into_iter().chain(body.encode_utf16().flat_map(|u| u.to_le_bytes())).collect(),
         Encoding::Utf16Be => [0xFE, 0xFF].into_iter().chain(body.encode_utf16().flat_map(|u| u.to_be_bytes())).collect(),
-        Encoding::Ansi => string_to_ansi(&body)?,
+        Encoding::Ansi => string_to_ansi(body)?,
     })
 }
 

@@ -16,6 +16,7 @@ use i18n::{tr, tr_args, Lang};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
+use stl_core::configsync::{Change, Teller, What};
 use stl_core::dlc::{self, Dlc};
 use stl_core::game::Game;
 use stl_core::mods::{self, Kind, Mod};
@@ -53,11 +54,19 @@ struct ConfigEditor {
 }
 
 impl ConfigEditor {
-    fn open(plugin: Plugin) -> ConfigEditor {
-        let _ = plugin.ensure_config();
+    fn open(plugin: Plugin, lang: Lang) -> ConfigEditor {
+        let changes = plugin.sync_config(Teller::Settings);
         let files = plugin.config_files();
         let mut e = ConfigEditor { plugin, files, index: 0, text: String::new(), saved: String::new(), encoding: stl_core::textenc::Encoding::Utf8, crlf: false, status: None };
         e.load(0);
+        // what became of the settings since the user last looked (a file just made is no news)
+        let news: Vec<_> = changes.iter().filter(|c| c.what != What::Created).collect();
+        if !news.is_empty() {
+            let one = e.files.len() == 1;
+            let line = |c: &Change| if one { c.text(lang.code()) } else { format!("{}: {}", c.file.file_name().unwrap_or_default().to_string_lossy(), c.text(lang.code())) };
+            let text = news.iter().map(|c| line(c)).collect::<Vec<_>>().join("\n");
+            e.status = Some((text, !news.iter().any(|c| matches!(c.what, What::Failed(_)))));
+        }
         e
     }
 
@@ -2119,7 +2128,7 @@ impl App {
             Act::UpdatePlugin(id) => self.update_plugin(&id),
             Act::EditConfig(id) => {
                 if let Some(p) = self.plugins.iter().find(|p| p.manifest.id == id) {
-                    self.config = Some(ConfigEditor::open(p.clone()));
+                    self.config = Some(ConfigEditor::open(p.clone(), self.lang));
                 }
             }
             Act::LoadIndex => self.load_index(),

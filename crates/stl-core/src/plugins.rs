@@ -2,6 +2,7 @@
 //! Installed plugins live in `%APPDATA%\stellaris-launcher\plugins\<id>\` (a copy), or are *linked* (the folder stays where it is, which is how a
 //! plugin under development is used). The game folder is not touched except for files a manifest asks to seed (an ini the plugin reads).
 
+use crate::configsync::{self, Change, Installing, Teller};
 use crate::game::Game;
 use crate::{bail, paths, pe, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -68,7 +69,8 @@ fn yes() -> bool {
     true
 }
 
-/// A settings file of the plugin, in its `config` folder. The launcher makes it from `default` when it is missing, and lets the user edit it.
+/// A settings file of the plugin, in its `config` folder. The launcher makes it from `default` when it is missing, keeps it in step with
+/// that (`configsync`), and lets the user edit it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ConfigFile {
     /// the file name inside `config/`
@@ -82,6 +84,9 @@ pub struct ConfigFile {
     /// replace `{plugin_dir}` and `{config_dir}` in the default's text
     #[serde(default)]
     pub substitute: bool,
+    /// raised when old settings do harm: a user's file replaced for a lower number is backed up and replaced by the default, once
+    #[serde(default)]
+    pub revision: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,27 +155,14 @@ impl Plugin {
         self.dir.join(CONFIG_DIR)
     }
 
-    /// Makes the declared settings files that are missing from their defaults. Returns what it made. An existing file is never touched.
-    pub fn ensure_config(&self) -> Result<Vec<PathBuf>> {
-        let mut made = Vec::new();
-        for c in &self.manifest.config {
-            let Some(default) = &c.default else { continue };
-            let to = self.config_dir().join(&c.file);
-            if to.exists() {
-                continue;
-            }
-            let from = self.dir.join(default);
-            std::fs::create_dir_all(self.config_dir())?;
-            if c.substitute {
-                let text = std::fs::read_to_string(&from).with_context(|| format!("cannot read {}", from.display()))?;
-                let text = text.replace("{plugin_dir}", &self.dir.to_string_lossy()).replace("{config_dir}", &self.config_dir().to_string_lossy());
-                std::fs::write(&to, text)?;
-            } else {
-                std::fs::copy(&from, &to).with_context(|| format!("cannot copy {}", from.display()))?;
-            }
-            made.push(to);
+    /// Brings the settings files up to date with the plugin's defaults (`configsync`): makes missing ones, replaces those a higher `revision`
+    /// asks for, adds new options to the rest. Returns what `who` has not been told yet; nothing here fails the caller.
+    pub fn sync_config(&self, who: Teller) -> Vec<Change> {
+        let _one = configsync::lock();
+        match configsync::state_dir() {
+            Ok(d) => configsync::sync_in_place(self, &d, who),
+            Err(e) => vec![Change { file: self.config_dir(), what: configsync::What::Failed(format!("{e:#}")) }],
         }
-        Ok(made)
     }
 
     /// The settings files to offer for editing: the declared ones that exist, then any other file in `config/`.
@@ -370,32 +362,45 @@ pub fn install(src: &Path, link: bool) -> Result<Plugin> {
         write_links(&links)?;
         return Ok(probe);
     }
-    let root = plugins_dir()?;
-    std::fs::create_dir_all(&root)?;
+    install_copy(&src, &probe, &plugins_dir()?, &configsync::state_dir()?)
+}
+
+/// Installs the plugin in `src` into `root`; what was done to its settings files is remembered in `state_dir`.
+pub(crate) fn install_copy(src: &Path, probe: &Plugin, root: &Path, state_dir: &Path) -> Result<Plugin> {
+    let _one = configsync::lock();
+    std::fs::create_dir_all(root)?;
     let dst = root.join(&probe.manifest.id);
     // Everything is prepared beside the installed plugin first, and the two folders are then swapped by renaming, so that a failure at any
     // point (a DLL the game holds, a full disk) leaves the installed plugin and its settings exactly as they were.
     let staging = root.join(format!(".{}.new", probe.manifest.id));
     let _ = std::fs::remove_dir_all(&staging);
-    let prepared = (|| -> Result<()> {
-        copy_dir(&src, &staging)?;
-        // an update keeps the user's settings: the installed config/ goes over the new defaults; and what the plugin wrote (logs/)
+    let prepared = (|| {
+        copy_dir(src, &staging)?;
+        // an update keeps the user's settings: the installed config/ goes over the package's; and what the plugin wrote (logs/)
         for kept in [CONFIG_DIR, "logs"] {
             let old = dst.join(kept);
             if old.is_dir() {
                 copy_dir(&old, &staging.join(kept))?;
             }
         }
-        load_dir(&staging, false)?.ensure_config()?;
-        Ok(())
+        // then the settings are brought up to date with the new defaults, here, so that the installed ones stand if the swap fails
+        let old = load_dir(&dst, false).ok();
+        configsync::sync(&load_dir(&staging, false)?, state_dir, Some(&Installing { final_dir: &dst, old: old.as_ref() }))
     })();
-    if let Err(e) = prepared {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(e.context(format!("{} was not changed", dst.display())));
-    }
+    let state = match prepared {
+        Ok((_, state)) => state,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e.context(format!("{} was not changed", dst.display())));
+        }
+    };
     if let Err(e) = swap_in(&staging, &dst) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
+    }
+    if let Some(s) = state {
+        // the plugin is installed; without this record its unchanged settings are found equal to the defaults the next time
+        let _ = s.commit();
     }
     load_dir(&dst, false)
 }
@@ -425,10 +430,11 @@ fn swap_in(staging: &Path, dst: &Path) -> Result<()> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
+    let _one = configsync::lock();
     let p = find(id)?;
     if p.linked {
         let links: Vec<PathBuf> = read_links().into_iter().filter(|l| *l != p.dir).collect();
-        write_links(&links)
+        write_links(&links)?;
     } else {
         // renamed aside first, so that a held file makes the removal fail whole instead of half-way
         let name = p.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -436,8 +442,11 @@ pub fn remove(id: &str) -> Result<()> {
         let _ = std::fs::remove_dir_all(&aside);
         std::fs::rename(&p.dir, &aside).with_context(|| format!("cannot remove {}: a file in it is in use (close the game first); nothing was changed", p.dir.display()))?;
         let _ = std::fs::remove_dir_all(&aside);
-        Ok(())
     }
+    if let Ok(d) = configsync::state_dir() {
+        configsync::forget(&d, &p.manifest.id, p.linked);
+    }
+    Ok(())
 }
 
 /// Creates the files the manifest wants in the game folder (an ini the plugin reads, say). Returns what it created.
@@ -484,19 +493,17 @@ mod tests {
     }
 
     #[test]
-    fn config_files_are_made_from_defaults_and_never_overwritten() {
+    fn lists_settings_files_and_their_defaults() {
         let dir = std::env::temp_dir().join(format!("stl-test-plugin-config-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("defaults")).unwrap();
         std::fs::write(dir.join("defaults/p.ini"), "path={plugin_dir}\n").unwrap();
         std::fs::write(dir.join("p.dll"), b"x").unwrap();
         let m = parse_manifest(r#"{"schema":2,"id":"p","name":"P","dll":"p.dll","config":[{"file":"p.ini","default":"defaults/p.ini","substitute":true}]}"#).unwrap();
         let p = Plugin { manifest: m, dir: dir.clone(), linked: false };
-        assert_eq!(p.ensure_config().unwrap(), vec![dir.join("config/p.ini")]);
-        assert!(std::fs::read_to_string(dir.join("config/p.ini")).unwrap().contains(&dir.to_string_lossy().to_string()));
+        std::fs::create_dir_all(dir.join("config/backup")).unwrap();
+        std::fs::write(dir.join("config/backup/p.20260101-000000.ini"), "old").unwrap();
         std::fs::write(dir.join("config/p.ini"), "mine").unwrap();
         std::fs::write(dir.join("config/extra.json"), "{}").unwrap();
-        assert!(p.ensure_config().unwrap().is_empty(), "an existing file is kept");
-        assert_eq!(std::fs::read_to_string(dir.join("config/p.ini")).unwrap(), "mine");
         assert_eq!(p.config_files(), vec![dir.join("config/p.ini"), dir.join("config/extra.json")]);
         assert_eq!(p.config_default(&dir.join("config/p.ini")), Some(dir.join("defaults/p.ini")));
         assert!(parse_manifest(r#"{"id":"p","name":"P","dll":"p.dll","config":[{"file":"../x.ini"}]}"#).is_err());

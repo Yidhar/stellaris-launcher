@@ -2,6 +2,7 @@
 //! plugins, writes what the game reads and starts it. The command line (`stl`) and the window are thin layers over this crate.
 
 pub mod artwork;
+pub mod configsync;
 pub mod dlc;
 pub mod dlcload;
 pub mod game;

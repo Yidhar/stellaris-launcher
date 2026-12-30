@@ -133,7 +133,7 @@ Documents\Paradox Interactive\Stellaris\
       <你的>.dll                主 DLL（必须）；它依赖的其他 DLL 放在旁边
       defaults\                 设置文件的默认版本（只读，更新时会被替换）
       data\                     插件自己的只读数据（可选）
-      config\                   用户的设置（启动器生成和编辑；更新时保留）
+      config\                   用户的设置（启动器生成和编辑；更新时保留，见 8.1）
       logs\                     插件写日志的地方（可选）
 ```
 
@@ -141,7 +141,7 @@ Documents\Paradox Interactive\Stellaris\
 
 | 属于插件包（更新时整体替换） | 属于用户（更新时保留或不碰） |
 |---|---|
-| `stl-plugin.json`、DLL、`defaults\`、`data\`、其他随包文件 | `config\`（更新时原样保留）、`logs\` |
+| `stl-plugin.json`、DLL、`defaults\`、`data\`、其他随包文件 | `config\`（更新时只补充，见 8.1）、`logs\` |
 
 规则：
 
@@ -206,6 +206,7 @@ Documents\Paradox Interactive\Stellaris\
 | `default` | 插件文件夹内的默认文件，如 `defaults/x.ini`。`config\` 里缺这个文件时，启动器从它复制一份 |
 | `title` | 设置编辑器里显示的标题；空时用文件名 |
 | `substitute` | `true` 时，复制默认文件的同时把 `{plugin_dir}` 和 `{config_dir}` 替换成实际的绝对路径 |
+| `revision` | 整数，缺省 0。调高它会把用户的文件换成新的默认文件，只换一次（见 8.1）。0.1.19 及更早的启动器会忽略它 |
 
 `config\` 里没有声明的文件也会出现在编辑器里（排在声明的文件后面），所以插件运行时自己生成的设置文件同样能编辑。
 
@@ -236,7 +237,7 @@ Documents\Paradox Interactive\Stellaris\
 覆盖安装（包括更新）是**原子的**：
 
 1. 新版本先完整准备在 `plugins\.<id>.new\`；
-2. 已安装的 `config\` 复制进去（用户设置优先于新的默认值），再补齐缺少的设置文件；
+2. 已安装的 `config\` 复制进去，再按新的默认文件更新（见 8.1）；
 3. 用改名把旧文件夹换成新的。
 
 游戏正在运行时，旧 DLL 被占用，改名会失败：已安装的版本和设置**原封不动**，用户关闭游戏后重试即可。旧文件夹暂时留作 `.<id>.old`，不再被占用后自动删除。
@@ -453,7 +454,12 @@ exe build   0x6ABEAA3F (2026-10-01 18:45 UTC)
 ### 8.1 位置与生成
 
 - 用户设置在 `<插件文件夹>\config\`，插件**必须**从这里读。
-- 默认值放在 `defaults\`，在清单的 `config` 里声明。安装、更新和每次启动前，启动器都会补齐 `config\` 里缺的文件，**已存在的文件绝不覆盖**。
+- 默认值放在 `defaults\`，在清单的 `config` 里声明。安装、更新、打开设置窗口和每次启动前，启动器都会按默认文件更新 `config\`（0.1.19 及更早的版本只补缺少的文件）：
+  1. 缺少的文件从默认文件生成；
+  2. `revision` 调高了的文件，先备份到 `config\backup\`，再用默认文件**整份替换**，每个 revision 只换一次；
+  3. ini 类文件（`.ini`、`.cfg`、`.conf`）：默认文件里有、用户文件里没有的键，连同上面的注释一起补上；用户没改过的值会跟着新默认变。**用户改过的值绝不改动**，文件的其他内容也不动。其他格式（如 JSON）只在缺少时生成。
+- 所以平时加新选项，只要写进 `defaults\` 就行。**只有**旧设置会造成问题时才调高 `revision`（比如旧值会让画面卡顿，或者选项的含义变了）：每个用户的设置都会被换掉，要对着备份重新改一遍。
+- 设为只读的文件不会改动，启动器会提示。链接的开发目录不做第 2 步，其余照常。
 - 如果文件缺失（比如插件被手动注入），插件**必须**用内置默认值照常运行。
 
 ### 8.2 编码与格式
@@ -844,7 +850,8 @@ greeting = hello
           "file": { "type": "string", "pattern": "^[^\\\\/]+$" },
           "default": { "type": "string" },
           "title": { "type": "string" },
-          "substitute": { "type": "boolean" }
+          "substitute": { "type": "boolean" },
+          "revision": { "type": "integer", "minimum": 0 }
         }
       }
     },

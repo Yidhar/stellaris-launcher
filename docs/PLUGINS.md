@@ -33,7 +33,7 @@ Rules for the plugin:
    of yours>)` + `GetModuleFileNameW` gives `...\plugins\<id>\<dll>`; its parent is your folder. Everything you read is relative to it.
 2. **Read settings from `config\`** (`<folder>\config\<name>.ini`). Never write settings into the game folder. If a file is missing, use built-in
    defaults (the launcher normally makes it from `defaults\` first, but a plugin loaded some other way must still start).
-3. **Do not write into `defaults\`** or next to the DLL: an update replaces the folder except `config\`.
+3. **Do not write into `defaults\`** or next to the DLL: an update replaces the folder except `config\` and `logs\`.
 4. **Optional, recommended: reload settings while the game runs** (watch the file's modification time, or re-read on a hot key). The launcher's
    editor saves in place and says so; a plugin that only reads at start needs a game restart.
 5. Logs go to `<folder>\logs\`, not `config\` (that folder is shown to the user as settings).
@@ -69,7 +69,7 @@ Rules for the plugin:
 | `game.exe_timestamps` | the PE timestamps of the `stellaris.exe` builds it was made for. A plugin that locates addresses in the exe is only loaded into a build it lists; with none listed the launcher does not check. `stl status` prints the installed build |
 | `load.wait` | `window` (default): load when the game has a visible window; `none`: as soon as the process exists; `premain`: before the game starts (below). Any other value is taken as `window` |
 | `load.delay_ms` | extra wait after that (ignored with `premain`) |
-| `config[]` | the settings files: `file` (a name in `config/`, no sub-folders), `default` (a file in the plugin folder to make it from when missing), `title` (what the editor calls it), `substitute` (fill `{plugin_dir}`, `{config_dir}` in the default). Files in `config/` that are not declared are edited too |
+| `config[]` | the settings files: `file` (a name in `config/`, no sub-folders), `default` (a file in the plugin folder to make it from when missing), `title` (what the editor calls it), `substitute` (fill `{plugin_dir}`, `{config_dir}` in the default), `revision` (raised when old settings do harm: the user's file is backed up and replaced by the default, once). Files in `config/` that are not declared are edited too |
 | `update.github` | `owner/repo` on GitHub. The launcher reads the repository's **latest release** (public API, no account), and offers it when its tag (`v0.3.0` or `0.3.0`) is a higher version than `version` |
 | `update.asset` | the release asset to install, `*` as a wildcard (default `*.zip`). The zip holds the plugin folder (its files at the root, or in one folder). When the release also has `<asset>.sha256` (the hex digest first), the download must match it |
 | `homepage` | a page for people; the Plugins page links it (the GitHub repository when this is empty) |
@@ -78,9 +78,13 @@ Rules for the plugin:
 ## What the launcher does
 
 - **Install** (`stl plugin install <folder>`, or the Plugins page): copies the folder to `plugins\<id>\`. Over an existing install it keeps the
-  files of `config\` and `logs\` (the user's settings win over new defaults), then makes the declared settings files that are missing. The new version is
+  files of `config\` and `logs\`, then brings the settings files up to date with the new defaults (below). The new version is
   prepared in `plugins\.<id>.new\` and swapped in by renaming, so a failure leaves the installed plugin untouched. While the game runs it
   keeps the old DLL (the old folder waits as `.<id>.old` and is deleted once released); the new version loads at the next start.
+- **Settings files** (on install and update, when the settings window opens, and before each launch): a missing file is made from its default; one
+  whose manifest `revision` is higher than the one it was last replaced for goes to `config\backup\` and is replaced by the default, once; an ini
+  file gets the keys it lacks, and values the user never changed follow a changed default. Values the user changed stay. What was synced last is kept in
+  `%APPDATA%\stellaris-launcher\plugin-config\<id>.json`. See section 8.1 of the handbook.
 - **From a plugin index** (`stl plugin search`, `stl plugin get <id>`, or the Plugins page's *Browse* tab): the launcher reads the
   `plugins.jsonl` files it subscribes to — by default github.com/Yidhar/stellaris-plugins; `stl plugin index --add/--remove/--reset`, or
   Settings, change the list. Each line names a zip in a release of the plugin's own repository and the zip's SHA-256; the launcher downloads

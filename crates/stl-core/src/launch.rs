@@ -1,5 +1,6 @@
 //! Starting the game: write what it reads, start it, and load the playset's DLL plugins into it once it is up.
 
+use crate::configsync::Teller;
 use crate::game::Game;
 use crate::plugins::{self, Compat};
 use crate::store::Store;
@@ -74,9 +75,13 @@ impl NoticeWords {
 
     /// In the language of the launcher's setting, else the game's own (`pdx_settings.txt`).
     pub fn for_launch(store: &Store, game: &Game) -> NoticeWords {
-        let code = store.language.clone().or_else(|| crate::gamesettings::language(&game.data_dir)).unwrap_or_default();
-        NoticeWords::for_language(&code)
+        NoticeWords::for_language(&language(store, game))
     }
+}
+
+/// The language of the launcher's setting, else the game's own (`pdx_settings.txt`): the code of either.
+fn language(store: &Store, game: &Game) -> String {
+    store.language.clone().or_else(|| crate::gamesettings::language(&game.data_dir)).unwrap_or_default()
 }
 
 impl Default for NoticeWords {
@@ -258,8 +263,13 @@ pub fn launch(game: &Game, store: &Store, opts: &Options, say: &mut dyn FnMut(&s
         }
         return Ok(report);
     }
+    let lang = language(store, game);
     for p in &to_load {
-        for created in p.ensure_config()?.into_iter().chain(plugins::seed(p, game)?) {
+        // whatever is wrong with a settings file, the plugin has its built-in defaults and the game starts
+        for c in p.sync_config(Teller::Launch) {
+            say(&format!("  {}: {}: {}", p.manifest.id, c.file.file_name().unwrap_or_default().to_string_lossy(), c.text(&lang)));
+        }
+        for created in plugins::seed(p, game)? {
             say(&format!("  {}: created {}", p.manifest.id, created.display()));
         }
     }
