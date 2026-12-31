@@ -79,3 +79,17 @@ fn sends_a_report_and_knows_a_closed_site() {
     h.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// To the real site: `STL_REAL_CRASH=<crash folder> STL_REPORT_OUT=<zip to keep> cargo test --test crash_send real -- --ignored`. The report
+/// says `e2e-test` as the launcher's version, so that it can be found and deleted (from the bucket and the site's table).
+#[test]
+#[ignore]
+fn sends_a_real_report_to_the_real_site() {
+    let folder = std::path::PathBuf::from(std::env::var("STL_REAL_CRASH").expect("STL_REAL_CRASH"));
+    let installed = stl_core::plugins::list().map(|p| p.0).unwrap_or_default();
+    let report = crashes::report(&crashes::read(&folder, &installed), "端到端测试，可删除", "e2e-test", &Scrubber::for_this_computer()).unwrap();
+    std::fs::write(std::env::var("STL_REPORT_OUT").expect("STL_REPORT_OUT"), report.zip().unwrap()).unwrap();
+    report.send().unwrap();
+    // the same file again: the site has it
+    report.send().unwrap();
+}

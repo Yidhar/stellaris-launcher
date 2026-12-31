@@ -115,7 +115,7 @@ Sending works as for recordings (`bucket::send`), with the endpoint `/crashes`:
 3. `PUT` to the bucket, then `POST /api/v1/crashes/<id>/complete`, answered with `200`.
 
 `404`, `503` and `429` mean the site takes no reports now: the window says so and keeps the zip in
-`%APPDATA%\stellaris-launcher\crash-reports`. **The site does not have this endpoint yet.** Settings → "Ask to send a report after a crash"
+`%APPDATA%\stellaris-launcher\crash-reports`. Settings → "Ask to send a report after a crash"
 (`ask_crash_reports` in the store) turns the question off. `stl crash [folder] [--out <folder>]` shows the same on the command line and
 sends nothing.
 

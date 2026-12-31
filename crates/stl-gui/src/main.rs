@@ -8,6 +8,7 @@ mod editor;
 mod i18n;
 mod site_i18n;
 mod site_ui;
+mod support_ui;
 mod theme;
 mod upload_i18n;
 
@@ -593,6 +594,10 @@ struct App {
     site: site_ui::SiteUi,
     /// the question after a crash of the game (crash_ui.rs)
     crash: crash_ui::CrashUi,
+    /// the "Support the author" sheet (support_ui.rs)
+    support: support_ui::Support,
+    /// the artwork of our own cards in the news strip
+    own_art: [Option<egui::TextureHandle>; 2],
     logo: Option<PathBuf>,
     backgrounds: Vec<(&'static str, PathBuf)>,
 }
@@ -750,6 +755,8 @@ impl App {
             backgrounds: Vec::new(),
             site: Default::default(),
             crash: Default::default(),
+            support: Default::default(),
+            own_art: Default::default(),
         };
         app.reload();
         // stellarismod.com's links: the one this start was given, and those of later starts (handed over by stl_core::relay)
@@ -858,6 +865,8 @@ impl App {
             } else if let Some(v) = a.strip_prefix("--crash=") {
                 // development: the question after a crash, for this crash folder
                 app.show_crash(PathBuf::from(v));
+            } else if a == "--support" {
+                app.support = support_ui::Support::Open(None);
             } else if a == "--update-sheet" {
                 app.self_update.sheet = true;
             } else if a == "--popup" {
@@ -2285,15 +2294,18 @@ impl App {
         // every card once (a slot lists some several times to show them more often), the main slot first; a page at a time
         let mut seen = std::collections::HashSet::new();
         let order: Vec<usize> = (0..cards.len()).filter(|&i| seen.insert((cards[i].image_url.clone(), cards[i].link.clone()))).collect();
+        // our own cards come before them
+        let own = support_ui::Own::ALL;
         let folded = self.store.news_folded == Some(true);
         // 1 = open, 0 = folded away to the left
         let open_t = ui.ctx().animate_bool_with_time(egui::Id::new("news-open"), !folded, 0.32);
-        let sizes: Vec<Vec2> = order
+        let sizes: Vec<Vec2> = own
             .iter()
-            .map(|&i| {
+            .map(|o| vec2(o.width(), height))
+            .chain(order.iter().map(|&i| {
                 let s = cards[i].image.as_ref().and_then(|p| self.assets.image(p, 1400)).map(|t| t.size).unwrap_or(vec2(246.0, 230.0));
                 vec2(s.x * height / s.y, height)
-            })
+            }))
             .collect();
         // the pages: as many cards as fit the width
         let mut pages: Vec<(usize, usize)> = Vec::new();
@@ -2327,6 +2339,10 @@ impl App {
                     }
                 });
             }
+            if order.is_empty() && !loading {
+                let text = self.news.error.as_deref().unwrap_or(tr(lang, "play.news_empty"));
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(SECONDARY)).truncate());
+            }
             if page_count > 1 && !folded {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if circle_button(ui, Icon::Right, theme::white(22), LABEL, self.news.page + 1 < page_count).clicked() {
@@ -2340,10 +2356,7 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        if order.is_empty() {
-            let text = if loading { "…".to_string() } else { self.news.error.clone().unwrap_or_else(|| tr(lang, "play.news_empty").to_string()) };
-            ui.label(RichText::new(text).size(12.5).color(SECONDARY));
-        } else {
+        {
             let (from, to) = pages[self.news.page];
             let (area, _) = ui.allocate_exact_size(vec2(width + gap + handle_w, height), Sense::hover());
             if page_count > 1 && open_t > 0.99 && ui.rect_contains_pointer(area) {
@@ -2371,7 +2384,10 @@ impl App {
             for k in from..to {
                 let r = Rect::from_min_size(area.min + vec2(x + shift, 0.0), sizes[k]);
                 x += sizes[k].x + gap;
-                self.draw_card(&mut row, &cards[order[k]], r, theme::RADIUS, &format!("card{k}"), &acts);
+                match own.get(k) {
+                    Some(&o) => self.own_card(&mut row, o, r, &acts),
+                    None => self.draw_card(&mut row, &cards[order[k - own.len()]], r, theme::RADIUS, &format!("card{k}"), &acts),
+                }
             }
             // the handle: a tall click area right after the cards, its chevron pointing where the row will go
             let hx = area.left() + row_w + shift + gap * (0.5 + 0.5 * ease);
@@ -3857,6 +3873,7 @@ impl App {
                 });
             });
             theme::footnote(ui, &tr_args(lang, "upd.note", &[&stl_core::selfupdate::mirror_host(), &stl_core::selfupdate::repo()]));
+            self.support_section(ui);
             // about
             theme::section(ui, tr(lang, "set.about"));
             glass(ui, 16.0, 16.0, |ui| {
@@ -4127,6 +4144,7 @@ impl eframe::App for App {
         self.wiki_sheet(ctx);
         self.link_sheet(ctx);
         self.crash_sheet(ctx);
+        self.support_sheet(ctx);
         self.window_frame(ctx);
         for act in std::mem::take(&mut self.acts) {
             self.apply(ctx, act);

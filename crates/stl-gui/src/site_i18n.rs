@@ -6,6 +6,18 @@ use crate::i18n::Lang;
 type Row = (&'static str, [&'static str; 9]);
 
 const T: &[Row] = &[
+    // ---- our own cards in the news strip
+    ("own.site", ["Stellaris Nexus", "星海百科", "星海百科", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus"]),
+    ("own.site_text", ["Mod wiki, plugins and modpacks", "模组、插件、整合包", "模組、外掛、整合包", "MOD 百科・プラグイン・MOD パック", "모드 백과, 플러그인, 모드팩", "Mod-Wiki, Plugins und Modpacks", "Wiki de mods, plugins et modpacks", "Wiki de mods, plugins y modpacks", "Вики модов, плагины и сборки"]),
+    ("own.support_text", ["WeChat · Afdian", "微信 · 爱发电", "微信 · 愛發電", "WeChat · Afdian", "WeChat · Afdian", "WeChat · Afdian", "WeChat · Afdian", "WeChat · Afdian", "WeChat · Afdian"]),
+    // ---- support the author
+    ("support.title", ["Support the author", "支持作者", "支持作者", "作者を支援する", "제작자 후원", "Den Autor unterstützen", "Soutenir l'auteur", "Apoyar al autor", "Поддержать автора"]),
+    ("support.row", ["The launcher and its plugins are free. A tip is welcome, never needed.", "启动器和插件都是免费的。欢迎赞赏，不赞赏也完全没关系。", "啟動器和外掛都是免費的。歡迎讚賞，不讚賞也完全沒關係。", "ランチャーとプラグインは無料です。ご支援は任意です。", "런처와 플러그인은 무료입니다. 후원은 선택입니다.", "Launcher und Plugins sind kostenlos. Ein Trinkgeld ist willkommen, aber nie nötig.", "Le lanceur et ses plugins sont gratuits. Un pourboire est bienvenu, jamais nécessaire.", "El lanzador y sus plugins son gratuitos. Una propina se agradece, pero nunca hace falta.", "Лаунчер и плагины бесплатны. Поддержка приветствуется, но не обязательна."]),
+    ("support.open", ["Support", "赞赏", "讚賞", "支援", "후원", "Unterstützen", "Soutenir", "Apoyar", "Поддержать"]),
+    ("support.note", ["Scan a code with your phone, or open the Afdian page.", "用手机扫码，或打开爱发电页面。", "用手機掃碼，或開啟愛發電頁面。", "スマートフォンでコードを読み取るか、愛発電（Afdian）のページを開いてください。", "휴대폰으로 코드를 스캔하거나 Afdian 페이지를 여세요.", "Einen Code mit dem Handy scannen oder die Afdian-Seite öffnen.", "Scannez un code avec votre téléphone ou ouvrez la page Afdian.", "Escanea un código con el móvil o abre la página de Afdian.", "Отсканируйте код телефоном или откройте страницу Afdian."]),
+    ("support.wechat", ["WeChat reward code", "微信赞赏码", "微信讚賞碼", "WeChat の投げ銭コード", "WeChat 후원 코드", "WeChat-Trinkgeldcode", "Code de pourboire WeChat", "Código de propina de WeChat", "Код для поддержки в WeChat"]),
+    ("support.afdian", ["Afdian", "爱发电", "愛發電", "愛発電（Afdian）", "Afdian", "Afdian", "Afdian", "Afdian", "Afdian"]),
+    ("support.page", ["Open the Afdian page", "打开爱发电页面", "開啟愛發電頁面", "Afdian のページを開く", "Afdian 페이지 열기", "Afdian-Seite öffnen", "Ouvrir la page Afdian", "Abrir la página de Afdian", "Открыть страницу Afdian"]),
     // ---- crash reports
     ("crash.title", ["The game crashed", "游戏崩溃了", "遊戲當掉了", "ゲームがクラッシュしました", "게임이 비정상 종료되었습니다", "Das Spiel ist abgestürzt", "Le jeu a planté", "El juego se ha cerrado por un error", "Игра аварийно завершилась"]),
     ("crash.in_plugin", ["It crashed inside the plugin “{0}”.", "崩溃发生在插件「{0}」里。", "當機發生在外掛「{0}」裡。", "プラグイン「{0}」の中でクラッシュしました。", "플러그인 \"{0}\" 안에서 발생했습니다.", "Der Absturz geschah im Plugin „{0}“.", "Le plantage a eu lieu dans le plugin « {0} ».", "El fallo ocurrió dentro del plugin «{0}».", "Сбой произошёл в плагине «{0}»."]),
