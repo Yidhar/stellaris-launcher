@@ -86,6 +86,39 @@ site, which keeps them in a private bucket (the site's `docs/RECORDINGS.md`):
 Settings → "Send stellaris-ai recorder recordings to stellarismod.com" (`share_recordings` in the store) or `STL_NO_RECORDINGS` turns it
 off. A development build sends only with `STL_RECORDINGS=1`, and also takes a bucket on `http://127.0.0.1:` (a local stand-in).
 
+## Crash reports
+
+When the game crashes it writes `crashes\stellaris_<date>_<time>` in its data folder. The window looks for a new one at start and when the
+game has closed, reads it on this computer (`stl_core::crashes`), says where the crash was and asks whether to send a report. **Nothing is
+sent without a click on "Send".** The first time the launcher looks, the crashes already there count as old. Several new ones make one
+question, about the newest. `crashes.json` keeps what became of each folder.
+
+The report is a zip of:
+
+| File | What |
+|---|---|
+| `report.json` | the time, game version and build, exception, verdict (`in_plugin`, `near_plugin`, `in_game`, `in_module`, `unknown`), stack places, plugins (version, loaded), the mods of the crash (Workshop number, version), the load order (`load_order_is_of_the_crash` is false when the mods were changed since), DLC switched off, Windows version, what the user wrote |
+| `exception.txt`, `meta.yml`, `settings.txt`, `system.log` | the game's own (at most 64 KB each): the hardware, driver, DLC, launch arguments, graphics settings |
+| `plugins/<id>/config/…`, `plugins/<id>/logs/…` | each loaded plugin's settings, and the last 64 KB of its logs when they are of the session that crashed |
+| `error-end.log` | the last 256 KB of `error.log` |
+| `minidump-small.dmp` | the dump cut down to threads, stacks, modules and 1 KB around each register's address |
+
+It holds no save game, no environment and no heap. The names of the Windows user, the profile folder and the computer, folders below
+`Users`, and the values of environment variables that look like secrets are blanked in every file, without changing any length. A name
+shorter than four letters is blanked only below `Users`: elsewhere it would hit by chance.
+
+Sending works as for recordings (`bucket::send`), with the endpoint `/crashes`:
+
+1. `POST /api/v1/crashes` with `{size, sha256, exe_timestamp, game_version, launcher_version}`; `exe_timestamp` can be null (no dump). The
+   largest zip is 32 MB; the usual one is about 50 KB.
+2. `201 {"status":"upload","id","put_url","headers":[[name, value]]}`, or `200 {"status":"stored"}` when the site has the file.
+3. `PUT` to the bucket, then `POST /api/v1/crashes/<id>/complete`, answered with `200`.
+
+`404`, `503` and `429` mean the site takes no reports now: the window says so and keeps the zip in
+`%APPDATA%\stellaris-launcher\crash-reports`. **The site does not have this endpoint yet.** Settings → "Ask to send a report after a crash"
+(`ask_crash_reports` in the store) turns the question off. `stl crash [folder] [--out <folder>]` shows the same on the command line and
+sends nothing.
+
 ## Testing
 
 `STL_SITE=http://127.0.0.1:<port>` points the launcher at a local copy of the site. `APPDATA` set to a temporary folder keeps the playsets

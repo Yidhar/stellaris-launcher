@@ -31,7 +31,7 @@ pub fn app_data_dir() -> Result<PathBuf> {
 
 /// A string value from the registry (`HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE`), read through the API: no `reg.exe`, which as a console
 /// program flashed a console window every time the windowed launcher started it.
-fn registry_string(local_machine: bool, key: &str, value: &str) -> Option<String> {
+pub(crate) fn registry_string(local_machine: bool, key: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let (k, v) = (wide(key), wide(value));

@@ -98,6 +98,13 @@ enum Cmd {
     Plugins,
     /// send the stellaris-ai recorder's finished recordings to stellarismod.com now (done in the background on every launch too)
     Recordings,
+    /// what the game's last crash was (or that of a crash folder), and the report the window would offer to send; nothing is sent
+    Crash {
+        folder: Option<std::path::PathBuf>,
+        /// write the report's files into this folder
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     Plugin {
         #[command(subcommand)]
         command: PluginCmd,
@@ -1076,6 +1083,27 @@ fn run() -> Result<()> {
             println!("sent {}, already on the site {}, empty {}, older recorder's (kept here) {}, refused {}, failed {}", s.uploaded, s.stored, s.empty, s.kept, s.refused, s.failed);
             if let Some(n) = s.note {
                 println!("{n}");
+            }
+        }
+        Cmd::Crash { folder, out } => {
+            use stl_core::crashes;
+            let folder = match folder {
+                Some(f) => f.clone(),
+                None => crashes::folders(&open_game(&cli, &store)?.data_dir).pop().context("the game has left no crash folder")?,
+            };
+            let c = crashes::read(&folder, &stl_core::plugins::list()?.0);
+            println!("{}", folder.display());
+            println!("{} Stellaris {}: 0x{:08X} {}", c.when, c.game_version, c.code, crashes::code_name(c.code));
+            println!("at {}: {:?}", c.place.as_ref().map(|p| p.to_string()).unwrap_or_else(|| "an address in no module".into()), c.verdict);
+            for p in c.stack.iter().take(16) {
+                println!("  {p}");
+            }
+            if let Some(out) = out {
+                let r = crashes::report(&c, "", stl_core::selfupdate::current_version(), &crashes::Scrubber::for_this_computer())?;
+                r.write_to(out)?;
+                for (name, b) in &r.files {
+                    println!("{} ({} KB)", out.join(name).display(), b.len().div_ceil(1024));
+                }
             }
         }
         Cmd::Launch { playset, no_plugins, no_notice, continue_last, alt, dry_run, force, timeout, args } => {

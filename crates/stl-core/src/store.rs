@@ -92,6 +92,9 @@ pub struct Store {
     /// send the stellaris-ai recorder's finished recordings to stellarismod.com, anonymously (`recordings`); None = yes
     #[serde(default)]
     pub share_recordings: Option<bool>,
+    /// after a crash of the game, ask whether to send a report (`crashes`); None = yes. Nothing is ever sent unasked
+    #[serde(default)]
+    pub ask_crash_reports: Option<bool>,
     /// the plugin indexes (`plugins.jsonl` URLs) to read; None = the default one (`pluginindex::DEFAULT_INDEX`)
     #[serde(default)]
     pub plugin_indexes: Option<Vec<String>>,

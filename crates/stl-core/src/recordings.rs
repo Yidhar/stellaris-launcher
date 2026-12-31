@@ -13,11 +13,11 @@
 //! On unless switched off: the store's `share_recordings` (None = yes), never with `STL_NO_RECORDINGS`, and in a development build only
 //! with `STL_RECORDINGS=1` (tests must not upload).
 
-use crate::{net, paths, plugins, process, site};
-use anyhow::{anyhow, bail, Context, Result};
+use crate::bucket::{self, Handed, Stop};
+use crate::{paths, plugins, process};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -31,8 +31,6 @@ pub const FOLDER: &str = "recordings";
 const QUIET: Duration = Duration::from_secs(10 * 60);
 /// The largest compressed file the site takes (its `RECORDINGS_MAX_MB` default).
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
-const TIMEOUT: i32 = 15_000;
-const PUT_TIMEOUT: i32 = 120_000;
 
 /// Whether recordings are sent (see the module's notes).
 pub fn sharing() -> bool {
@@ -184,31 +182,6 @@ fn prepare(path: &Path) -> Result<Prepared> {
     Ok(Prepared::Ready(exe, gz.finish()?))
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-/// The site said to stop for now (it does not take recordings, or has had enough for today): later files are not tried either.
-#[derive(Debug)]
-pub struct Stop(pub String);
-
-impl std::fmt::Display for Stop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Stop {}
-
-fn post(path: &str, body: &Value) -> Result<net::Answer> {
-    let body = body.to_string();
-    let a = net::send("POST", &site::api(path), &[("Accept", "application/json")], Some(("application/json", body.as_bytes())), TIMEOUT, 64 * 1024)?;
-    if a.status == 503 || a.status == 429 {
-        return Err(anyhow!(Stop(site::api_error(&a).to_string())));
-    }
-    Ok(a)
-}
-
 /// Sends one recording, when it was recorded in Stellaris 4.6.0 or later (`shared_build`).
 pub fn upload(path: &Path, recorder_version: &str) -> Result<Outcome> {
     if header_build(path).is_some_and(|b| !shared_build(&b)) {
@@ -222,42 +195,11 @@ pub fn upload(path: &Path, recorder_version: &str) -> Result<Outcome> {
     if gz.len() as u64 > MAX_BYTES {
         return Ok(Outcome::Refused(format!("{} MB compressed, more than the site takes", gz.len() / 1024 / 1024)));
     }
-    let sha = hex(&Sha256::digest(&gz));
-    let a = post("/recordings", &json!({ "size": gz.len(), "sha256": sha, "exe_timestamp": exe, "recorder_version": recorder_version }))?;
-    let ticket: Value = serde_json::from_slice(&a.body).unwrap_or(Value::Null);
-    match (a.status, ticket["status"].as_str()) {
-        (200, Some("stored")) => return Ok(Outcome::Stored),
-        (201, Some("upload")) => {}
-        (400, _) => return Ok(Outcome::Refused(site::api_error(&a).to_string())),
-        _ => return Err(site::api_error(&a)),
-    }
-    let (id, url) = (ticket["id"].as_str().unwrap_or_default(), ticket["put_url"].as_str().unwrap_or_default());
-    // a development build also takes a local stand-in for the bucket
-    let local = cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:");
-    if !site::safe_segment(id, 64) || !(url.starts_with("https://") || local) {
-        bail!("the site's upload ticket is not usable");
-    }
-    // the content type goes with the body; the rest as the site gave them (the checksum R2 checks the body against)
-    let mut content_type = "application/gzip".to_string();
-    let mut headers: Vec<(String, String)> = vec![];
-    for h in ticket["headers"].as_array().into_iter().flatten() {
-        let (Some(k), Some(v)) = (h[0].as_str(), h[1].as_str()) else { continue };
-        if k.eq_ignore_ascii_case("content-type") {
-            content_type = v.to_string();
-        } else {
-            headers.push((k.to_string(), v.to_string()));
-        }
-    }
-    let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let put = net::send("PUT", url, &refs, Some((&content_type, &gz)), PUT_TIMEOUT, 64 * 1024)?;
-    if !(200..300).contains(&put.status) {
-        bail!("the bucket refused the upload ({})", put.status);
-    }
-    let done = post(&format!("/recordings/{id}/complete"), &json!({}))?;
-    if done.status != 200 {
-        return Err(site::api_error(&done));
-    }
-    Ok(Outcome::Uploaded)
+    Ok(match bucket::send("/recordings", json!({ "exe_timestamp": exe, "recorder_version": recorder_version }), &gz, "application/gzip")? {
+        Handed::Uploaded => Outcome::Uploaded,
+        Handed::Stored => Outcome::Stored,
+        Handed::Refused(why) => Outcome::Refused(why),
+    })
 }
 
 /// What one pass did.

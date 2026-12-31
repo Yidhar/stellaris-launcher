@@ -614,6 +614,7 @@ impl App {
             self.store.share_recordings = if send { None } else { Some(false) };
             self.save();
         }
+        self.crash_setting(ui);
         if let Some(u) = reopen {
             open_link(&u);
         }

@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod crash_ui;
 mod editor;
 mod i18n;
 mod site_i18n;
@@ -590,6 +591,8 @@ struct App {
     acts: Vec<Act>,
     /// stellarismod.com: its links, the account, wiki entries (site_ui.rs)
     site: site_ui::SiteUi,
+    /// the question after a crash of the game (crash_ui.rs)
+    crash: crash_ui::CrashUi,
     logo: Option<PathBuf>,
     backgrounds: Vec<(&'static str, PathBuf)>,
 }
@@ -746,6 +749,7 @@ impl App {
             logo: None,
             backgrounds: Vec::new(),
             site: Default::default(),
+            crash: Default::default(),
         };
         app.reload();
         // stellarismod.com's links: the one this start was given, and those of later starts (handed over by stl_core::relay)
@@ -851,6 +855,9 @@ impl App {
                 app.dev_check = Some(String::new());
             } else if let Some(v) = a.strip_prefix("--check-sheet=") {
                 app.dev_check = Some(v.to_string());
+            } else if let Some(v) = a.strip_prefix("--crash=") {
+                // development: the question after a crash, for this crash folder
+                app.show_crash(PathBuf::from(v));
             } else if a == "--update-sheet" {
                 app.self_update.sheet = true;
             } else if a == "--popup" {
@@ -877,6 +884,9 @@ impl App {
         } else if app.store.auto_update != Some(false) {
             app.check_self_update(false);
         }
+        // a crash since the launcher was last open (not while the game runs: then it is looked for when it closes)
+        app.running = process::find_processes("stellaris.exe");
+        app.look_for_crash(Duration::ZERO);
         // the recorder's finished recordings, now and every few minutes (a game closed since is then finished)
         std::thread::spawn(|| loop {
             if stl_core::recordings::sharing() {
@@ -997,6 +1007,7 @@ impl App {
                 if let Ok(g) = &self.game {
                     self.last_save = saves::latest(&g.data_dir);
                 }
+                self.look_for_crash(Duration::from_secs(4));
             }
         }
     }
@@ -3966,6 +3977,7 @@ impl eframe::App for App {
         self.drain_updates();
         self.drain_imports(ctx);
         self.drain_site(ctx);
+        self.drain_crash(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         let dropped: Vec<PathBuf> = dropped.into_iter().filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))).collect();
         if !dropped.is_empty() {
@@ -4114,6 +4126,7 @@ impl eframe::App for App {
         self.ignore_sheet(ctx);
         self.wiki_sheet(ctx);
         self.link_sheet(ctx);
+        self.crash_sheet(ctx);
         self.window_frame(ctx);
         for act in std::mem::take(&mut self.acts) {
             self.apply(ctx, act);
