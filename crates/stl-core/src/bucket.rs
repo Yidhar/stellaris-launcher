@@ -6,9 +6,14 @@ use crate::{net, site};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
 
 const TIMEOUT: i32 = 15_000;
 const PUT_TIMEOUT: i32 = 120_000;
+/// A step that failed on the way (no connection, or a server's passing trouble) is tried again after these waits, ...
+const WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+/// ... unless it has already taken this long.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What the site made of the file.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,9 +38,21 @@ impl std::fmt::Display for Stop {
 
 impl std::error::Error for Stop {}
 
+fn patiently(step: impl Fn() -> Result<net::Answer>) -> Result<net::Answer> {
+    let start = Instant::now();
+    for wait in WAITS {
+        match step() {
+            Ok(a) if !matches!(a.status, 500 | 502 | 504) => return Ok(a),
+            other if start.elapsed() > PATIENCE => return other,
+            _ => std::thread::sleep(wait),
+        }
+    }
+    step()
+}
+
 fn post(path: &str, body: &Value) -> Result<net::Answer> {
     let body = body.to_string();
-    let a = net::send("POST", &site::api(path), &[("Accept", "application/json")], Some(("application/json", body.as_bytes())), TIMEOUT, 64 * 1024)?;
+    let a = patiently(|| net::send("POST", &site::api(path), &[("Accept", "application/json")], Some(("application/json", body.as_bytes())), TIMEOUT, 64 * 1024))?;
     if a.status == 503 || a.status == 429 {
         return Err(anyhow!(Stop(site::api_error(&a).to_string())));
     }
@@ -74,11 +91,19 @@ pub fn send(endpoint: &str, mut about: Value, bytes: &[u8], default_type: &str) 
         }
     }
     let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let put = net::send("PUT", url, &refs, Some((&content_type, bytes)), PUT_TIMEOUT, 64 * 1024)?;
+    // the URL is good for some minutes, so another try needs no new ticket
+    let put = patiently(|| net::send("PUT", url, &refs, Some((&content_type, bytes)), PUT_TIMEOUT, 64 * 1024))?;
     if !(200..300).contains(&put.status) {
         bail!("the bucket refused the upload ({})", put.status);
     }
     let done = post(&format!("{endpoint}/{id}/complete"), &json!({}))?;
+    if done.status == 409 {
+        // also the answer to a second try when only the answer to the first was lost: then the site has the file
+        let a = post(endpoint, &about)?;
+        if a.status == 200 && serde_json::from_slice::<Value>(&a.body).is_ok_and(|v| v["status"] == "stored") {
+            return Ok(Handed::Uploaded);
+        }
+    }
     if done.status != 200 {
         return Err(site::api_error(&done));
     }

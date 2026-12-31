@@ -2,6 +2,7 @@
 
 use crate::theme::{GREEN, ORANGE, PURPLE, SECONDARY, TEAL_TEXT};
 use eframe::egui::{text::LayoutJob, Color32, FontId, TextFormat};
+use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Syntax {
@@ -139,6 +140,77 @@ pub fn highlight(text: &str, syntax: Syntax, font: &FontId, wrap_width: f32) -> 
     job
 }
 
+/// Where `query` stands in the text (byte ranges, in order, not overlapping), whatever the case of the letters.
+pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
+    let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(c) = text[from..].chars().next() {
+        match match_at(&text[from..], &wanted) {
+            Some(len) => {
+                out.push(from..from + len);
+                from += len;
+            }
+            None => from += c.len_utf8(),
+        }
+    }
+    out
+}
+
+/// How many bytes at the start of `text` are the (lower case) letters wanted.
+fn match_at(text: &str, wanted: &[char]) -> Option<usize> {
+    let mut left = wanted;
+    for (i, c) in text.char_indices() {
+        if left.is_empty() {
+            return (!wanted.is_empty()).then_some(i);
+        }
+        for l in c.to_lowercase() {
+            left = left.strip_prefix(&[l])?;
+        }
+    }
+    (left.is_empty() && !wanted.is_empty()).then_some(text.len())
+}
+
+/// Marks what was found in a coloured layout; the one being looked at stands out.
+pub fn mark(job: &mut LayoutJob, found: &[Range<usize>], current: usize) {
+    if found.is_empty() {
+        return;
+    }
+    let mut sections = Vec::with_capacity(job.sections.len() + found.len() * 2);
+    let mut k = 0;
+    for s in job.sections.drain(..) {
+        let mut at = s.byte_range.start;
+        let mut push = |range: Range<usize>, hit: Option<usize>| {
+            if !range.is_empty() {
+                let mut piece = s.clone();
+                piece.leading_space = if range.start == s.byte_range.start { s.leading_space } else { 0.0 };
+                piece.byte_range = range;
+                match hit {
+                    Some(i) if i == current => {
+                        piece.format.background = PLACEHOLDER;
+                        piece.format.color = Color32::BLACK;
+                    }
+                    Some(_) => piece.format.background = PLACEHOLDER.gamma_multiply(0.28),
+                    None => {}
+                }
+                sections.push(piece);
+            }
+        };
+        while k < found.len() && found[k].start < s.byte_range.end {
+            let (a, b) = (found[k].start.max(at), found[k].end.min(s.byte_range.end));
+            push(at..a, None);
+            push(a..b, Some(k));
+            at = b;
+            if found[k].end > s.byte_range.end {
+                break; // it goes on in the next section
+            }
+            k += 1;
+        }
+        push(at..s.byte_range.end, None);
+    }
+    job.sections = sections;
+}
+
 /// Mistakes worth saying: (line number from 1, what is wrong). `messages` are the window's words for them.
 pub fn lint(text: &str, syntax: Syntax, messages: &LintWords) -> Vec<(usize, String)> {
     let mut out = Vec::new();
@@ -211,6 +283,31 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, 3);
         assert!(lint("{\"a\": [1, true, null]}", Syntax::Json, &words()).is_empty());
+    }
+
+    #[test]
+    fn finds_whatever_the_case_and_marks_only_that() {
+        let text = "; Scene thread\nscene_thread=1\n; 场景 SCENE\n";
+        let found = find(text, "sCeNe");
+        assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["Scene", "scene", "SCENE"]);
+        assert_eq!(find(text, "场景").len(), 1);
+        assert_eq!(find("aaa", "aa"), vec![0..2]);
+        assert!(find(text, "").is_empty() && find("", "x").is_empty() && find("ab", "abc").is_empty());
+        // over a change of colour (key, "=", value), and the text stays whole
+        let font = FontId::monospace(13.0);
+        for query in ["scene", "thread=1\n;", "=", "\n"] {
+            let found = find(text, query);
+            let mut job = highlight(text, Syntax::Ini, &font, 100.0);
+            mark(&mut job, &found, 0);
+            let mut at = 0;
+            for s in &job.sections {
+                assert_eq!(s.byte_range.start, at);
+                at = s.byte_range.end;
+                let inside = found.iter().any(|r| r.start <= s.byte_range.start && s.byte_range.end <= r.end);
+                assert_eq!(s.format.background != Color32::TRANSPARENT, inside, "{query:?} {:?}", s.byte_range);
+            }
+            assert_eq!(at, text.len());
+        }
     }
 
     #[test]

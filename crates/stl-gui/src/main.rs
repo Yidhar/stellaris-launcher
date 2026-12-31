@@ -53,13 +53,17 @@ struct ConfigEditor {
     encoding: stl_core::textenc::Encoding,
     crlf: bool,
     status: Option<(String, bool)>,
+    /// what is searched for, which of the places found is looked at, and whether to scroll there
+    find: String,
+    find_at: usize,
+    find_jump: bool,
 }
 
 impl ConfigEditor {
     fn open(plugin: Plugin, lang: Lang) -> ConfigEditor {
         let changes = plugin.sync_config(Teller::Settings);
         let files = plugin.config_files();
-        let mut e = ConfigEditor { plugin, files, index: 0, text: String::new(), saved: String::new(), encoding: stl_core::textenc::Encoding::Utf8, crlf: false, status: None };
+        let mut e = ConfigEditor { plugin, files, index: 0, text: String::new(), saved: String::new(), encoding: stl_core::textenc::Encoding::Utf8, crlf: false, status: None, find: String::new(), find_at: 0, find_jump: false };
         e.load(0);
         // what became of the settings since the user last looked (a file just made is no news)
         let news: Vec<_> = changes.iter().filter(|c| c.what != What::Created).collect();
@@ -80,6 +84,8 @@ impl ConfigEditor {
         self.crlf = t.crlf;
         self.saved = self.text.clone();
         self.status = None;
+        self.find_at = 0;
+        self.find_jump = true;
     }
 
     fn save(&mut self) -> Result<(), String> {
@@ -516,6 +522,8 @@ struct App {
     /// development: a drag of the n-th row held with the pointer at a height (`--drag-demo=n,y`)
     dev_drag: Option<(usize, f32)>,
     dev_menu: bool,
+    /// development: what the settings editor searches for once it is open (`--config-find=text`)
+    dev_config_find: Option<String>,
     /// development: every row shows what it shows under the pointer (`--row-tools`)
     dev_row_tools: bool,
     /// the upload rules being edited, while their sheet is open
@@ -702,6 +710,7 @@ impl App {
             mod_sizes_started: false,
             dev_drag: None,
             dev_menu: false,
+            dev_config_find: None,
             dev_row_tools: false,
             ignore_edit: None,
             settings_view: None,
@@ -865,6 +874,8 @@ impl App {
             } else if let Some(v) = a.strip_prefix("--crash=") {
                 // development: the question after a crash, for this crash folder
                 app.show_crash(PathBuf::from(v));
+            } else if let Some(v) = a.strip_prefix("--config-find=") {
+                app.dev_config_find = Some(v.to_string());
             } else if a == "--support" {
                 app.support = support_ui::Support::Open(None);
             } else if a == "--update-sheet" {
@@ -4158,8 +4169,53 @@ impl App {
     }
 
     /// A plugin's settings: its files in `config/`, edited as text and saved in place.
+    /// The search over the open settings file: the field, how many places were found, and the way to the next. Returns the places.
+    fn config_find(ui: &mut Ui, e: &mut ConfigEditor, lang: Lang, width: f32) -> Vec<std::ops::Range<usize>> {
+        use egui::{Key, Modifiers};
+        let mut found = Vec::new();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let field = theme::search_field(ui, &mut e.find, site_i18n::t(lang, "cfg.find"), width - 150.0);
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+                field.request_focus();
+            }
+            // Esc empties the search first; the next one closes the sheet
+            if !e.find.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                e.find.clear();
+            }
+            if field.changed() {
+                e.find_at = 0;
+                e.find_jump = true;
+            }
+            found = editor::find(&e.text, &e.find);
+            let n = found.len();
+            e.find_at = e.find_at.min(n.saturating_sub(1));
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if entered {
+                field.request_focus();
+            }
+            let key = entered || ui.input(|i| i.key_pressed(Key::F3));
+            let back = ui.input(|i| i.modifiers.shift);
+            let up = theme::circle_button(ui, Icon::Up, theme::white(22), LABEL, n > 1).clicked() || (key && back);
+            let down = theme::circle_button(ui, Icon::Down, theme::white(22), LABEL, n > 1).clicked() || (key && !back);
+            if n > 0 && (up || down) {
+                e.find_at = if down { (e.find_at + 1) % n } else { (e.find_at + n - 1) % n };
+                e.find_jump = true;
+            }
+            if !e.find.is_empty() {
+                let text = if n == 0 { "0".to_string() } else { format!("{}/{n}", e.find_at + 1) };
+                ui.label(RichText::new(text).size(12.5).color(if n == 0 { ORANGE } else { SECONDARY }));
+            }
+        });
+        ui.add_space(10.0);
+        found
+    }
+
     fn config_sheet(&mut self, ctx: &egui::Context) {
         let Some(e) = self.config.as_mut() else { return };
+        if let Some(q) = self.dev_config_find.take() {
+            e.find = q;
+        }
         let lang = self.lang;
         let running = !self.running.is_empty();
         let mut close = false;
@@ -4192,15 +4248,28 @@ impl App {
                     no_key: tr(lang, "cfg.lint_no_key").into(),
                     duplicate: tr(lang, "cfg.lint_duplicate").into(),
                 });
-                let h = (ctx.screen_rect().height() - 420.0).clamp(160.0, 500.0);
+                let found = Self::config_find(ui, e, lang, w);
+                let h = (ctx.screen_rect().height() - 466.0).clamp(160.0, 500.0);
                 let font = egui::FontId::monospace(13.5);
+                let (searched, at) = (e.text.len(), e.find_at);
                 let mut layouter = |ui: &Ui, text: &str, wrap: f32| {
-                    let job = editor::highlight(text, syntax, &font, wrap);
+                    let mut job = editor::highlight(text, syntax, &font, wrap);
+                    // a key typed this frame has moved the text: the marks are back on the next one
+                    if text.len() == searched {
+                        editor::mark(&mut job, &found, at);
+                    }
                     ui.fonts(|f| f.layout_job(job))
                 };
                 egui::Frame::new().fill(Color32::from_black_alpha(90)).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                     egui::ScrollArea::vertical().id_salt("config-text").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
-                        ui.add(egui::TextEdit::multiline(&mut e.text).code_editor().frame(false).desired_width(f32::INFINITY).desired_rows(12).layouter(&mut layouter));
+                        let out = egui::TextEdit::multiline(&mut e.text).code_editor().frame(false).desired_width(f32::INFINITY).desired_rows(12).layouter(&mut layouter).show(ui);
+                        if std::mem::take(&mut e.find_jump) {
+                            if let Some(before) = found.get(at).and_then(|r| e.text.get(..r.start)) {
+                                let cursor = egui::text::CCursor::new(before.chars().count());
+                                let place = out.galley.pos_from_ccursor(cursor).translate(out.galley_pos.to_vec2());
+                                ui.scroll_to_rect(place, Some(Align::Center));
+                            }
+                        }
                     });
                 });
                 ui.add_space(6.0);
@@ -4215,7 +4284,8 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if syntax != editor::Syntax::Plain {
                             if issues.is_empty() {
-                                ui.label(RichText::new(format!("✓  {}", tr(lang, "cfg.lint_ok"))).size(12.0).color(GREEN));
+                                ui.label(RichText::new(tr(lang, "cfg.lint_ok")).size(12.0).color(GREEN));
+                                theme::check_mark(ui, 13.0, GREEN);
                             } else {
                                 ui.label(RichText::new(tr_args(lang, "cfg.lint_count", &[&issues.len().to_string()])).size(12.0).color(ORANGE));
                             }
@@ -4926,7 +4996,8 @@ impl App {
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        ui.label(RichText::new(format!("✓  {}", tr(lang, "up.done"))).size(14.0).color(GREEN));
+                        theme::check_mark(ui, 15.0, GREEN);
+                        ui.label(RichText::new(tr(lang, "up.done")).size(14.0).color(GREEN));
                         if theme::text_link(ui, tr(lang, "up.open"), 14.0).clicked() {
                             open = Some(workshop::item_url(o.id));
                         }

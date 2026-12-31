@@ -900,6 +900,12 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> R
     child.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(SECONDARY)).frame(false).desired_width(inner.width()).margin(egui::Margin::symmetric(0, 8)))
 }
 
+/// A check mark in a line of text (drawn: not every font has the character).
+pub fn check_mark(ui: &mut Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    Icon::Check.draw(ui.painter(), rect.center(), size, color, 1.8);
+}
+
 /// A text field in a grouped list.
 pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());

@@ -6,6 +6,8 @@ use crate::i18n::Lang;
 type Row = (&'static str, [&'static str; 9]);
 
 const T: &[Row] = &[
+    // ---- the search in a plugin's settings
+    ("cfg.find", ["Search the settings (Ctrl+F)", "搜索设置（Ctrl+F）", "搜尋設定（Ctrl+F）", "設定を検索（Ctrl+F）", "설정 검색 (Ctrl+F)", "Einstellungen durchsuchen (Strg+F)", "Rechercher dans les réglages (Ctrl+F)", "Buscar en los ajustes (Ctrl+F)", "Поиск по настройкам (Ctrl+F)"]),
     // ---- our own cards in the news strip
     ("own.site", ["Stellaris Nexus", "星海百科", "星海百科", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus", "Stellaris Nexus"]),
     ("own.site_text", ["Mod wiki, plugins and modpacks", "模组、插件、整合包", "模組、外掛、整合包", "MOD 百科・プラグイン・MOD パック", "모드 백과, 플러그인, 모드팩", "Mod-Wiki, Plugins und Modpacks", "Wiki de mods, plugins et modpacks", "Wiki de mods, plugins y modpacks", "Вики модов, плагины и сборки"]),

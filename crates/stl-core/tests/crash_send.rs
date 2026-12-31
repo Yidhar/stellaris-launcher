@@ -3,6 +3,7 @@
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use stl_core::bucket::Stop;
 use stl_core::crashes::{self, Scrubber};
 
@@ -30,6 +31,11 @@ fn serve(l: TcpListener, n: usize, answer: impl Fn(&str, &[u8]) -> (u16, String)
             r.read_exact(&mut body).unwrap();
             let what = first.rsplit_once(' ').unwrap().0.to_string();
             let (status, text) = answer(&what, &body);
+            if status == 0 {
+                // the connection breaks before the answer
+                seen.push((what, body, head));
+                continue;
+            }
             write!(s, "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
             seen.push((what, body, head));
         }
@@ -66,6 +72,29 @@ fn sends_a_report_and_knows_a_closed_site() {
     assert!(seen[1].2.contains("application/zip") && seen[1].2.contains("x-amz-checksum-sha256: q"));
     // no account goes along
     assert!(seen.iter().all(|s| !s.2.to_lowercase().contains("authorization") && !s.2.to_lowercase().contains("cookie")));
+
+    // trouble on the way: the bucket fails once, and the answer to "complete" is lost although the site has noted it
+    let (puts, completes) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let h = serve(again.try_clone().unwrap(), 6, move |what, _| match what {
+        "POST /api/v1/crashes" if completes.load(SeqCst) > 0 => (200, r#"{"status":"stored"}"#.into()),
+        "POST /api/v1/crashes" => (201, format!(r#"{{"status":"upload","id":"abc","put_url":"http://127.0.0.1:{port}/bucket/abc","headers":[]}}"#)),
+        "PUT /bucket/abc" if puts.fetch_add(1, SeqCst) == 0 => (502, String::new()),
+        "PUT /bucket/abc" => (200, String::new()),
+        "POST /api/v1/crashes/abc/complete" if completes.fetch_add(1, SeqCst) == 0 => (0, String::new()),
+        "POST /api/v1/crashes/abc/complete" => (409, r#"{"error":"done already"}"#.into()),
+        other => panic!("{other}"),
+    });
+    report.send().unwrap();
+    let seen = h.join().unwrap();
+    assert_eq!(seen.iter().filter(|s| s.0.starts_with("PUT")).map(|s| s.1 == zip).collect::<Vec<_>>(), [true, true]);
+
+    // a refusal of the bucket is not tried again
+    let h = serve(again.try_clone().unwrap(), 2, move |what, _| match what {
+        "POST /api/v1/crashes" => (201, format!(r#"{{"status":"upload","id":"abc","put_url":"http://127.0.0.1:{port}/bucket/abc","headers":[]}}"#)),
+        _ => (403, String::new()),
+    });
+    assert!(report.send().unwrap_err().to_string().contains("403"));
+    h.join().unwrap();
 
     // a site without the endpoint, and one that has had enough
     for status in [404u16, 503, 429] {
