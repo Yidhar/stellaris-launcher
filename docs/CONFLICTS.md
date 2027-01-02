@@ -29,12 +29,15 @@ to something that does not exist) that the game reports in `error.log` with its 
 So **the load order matters only for whole files.** Which of two definitions of the same name wins depends on the file names and the
 folder's rule; that is why mods name files `00_…`, `!!!_…` or `zzz_…`.
 
-Every other folder uses the rule of the CWTools Stellaris config (`config/override_modes.cwt`, MIT,
-[github.com/Aa728848/cwtools-stellaris-config](https://github.com/Aa728848/cwtools-stellaris-config)): LIOS for most of `common/`,
-FIOS for `component_templates`, `event_chains`, `global_ship_designs`, `scripted_loc`, `special_projects`, `solar_system_initializers`, …,
-merged for `on_actions`, `job_tags`, `component_tags`, `trait_tags`, `defines`, both kept for `name_lists`, `terraform`, `achievements`.
+All folder rules are now parsed directly from **`config/override_modes.cwt`** (MIT,
+[github.com/Aa728848/cwtools-stellaris-config](https://github.com/Aa728848/cwtools-stellaris-config)), bundled at
+`crates/stl-core/assets/override_modes.cwt`, refreshed weekly via CI (`.github/workflows/sync-cwtools-rules.yml`), and refreshed in the
+background at launcher startup into `%APPDATA%\stellaris-launcher\cache\override_modes.cwt`. `NO` maps to `Duplicates` (both report
+non-overridable duplicate keys as errors); legacy `common/diplomatic_economy` falls back to `LIOS` for older mods. The 4.5.2 measurements
+above are kept for reference where earlier versions differed (e.g., `strategic_resources`, `section_templates`, and `localisation` before
+the 4.6 source-aligned rules). Because `Aa728848/cwtools` is an F#/.NET library, the launcher keeps its lightweight Rust scanner and aligns
+key semantics such as UTF-8 BOM handling and `replace/` load order.
 Irony Mod Manager ([github.com/bcssov/IronyModManager](https://github.com/bcssov/IronyModManager), MIT) agrees except where measured above.
-**Localisation** is not measured (the game logs nothing about duplicate texts): its duplicates are shown as possible only.
 
 ## What the launcher reports
 

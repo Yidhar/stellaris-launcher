@@ -1,0 +1,46 @@
+name: Sync CWTools Stellaris rules
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Every Monday at 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch override_modes.cwt
+        run: |
+          set -euo pipefail
+          URL="https://raw.githubusercontent.com/Aa728848/cwtools-stellaris-config/master/config/override_modes.cwt"
+          TMP="$(mktemp)"
+          curl -fsSL "$URL" -o "$TMP"
+          python3 - "$TMP" <<'EOF'
+          import sys
+          text = open(sys.argv[1], encoding="utf-8-sig").read()
+          assert "priorities" in text and "{" in text, "missing priorities block"
+          lines = [
+              l.split("#", 1)[0].strip()
+              for l in text.splitlines()
+              if "=" in l.split("#", 1)[0] and any(m in l for m in ("LIOS", "FIOS", "MERGE", "DUPL", "NO", "UNKNOWN"))
+          ]
+          assert len(lines) >= 50, f"unexpectedly few rules: {len(lines)}"
+          print(f"Validated {len(lines)} rule lines")
+          EOF
+          mv "$TMP" crates/stl-core/assets/override_modes.cwt
+      - name: Commit and push if updated
+        run: |
+          set -euo pipefail
+          if git diff --quiet crates/stl-core/assets/override_modes.cwt; then
+            echo "override_modes.cwt is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates/stl-core/assets/override_modes.cwt
+          git commit -m "chore(rules): sync override_modes.cwt from cwtools-stellaris-config"
+          git push origin main

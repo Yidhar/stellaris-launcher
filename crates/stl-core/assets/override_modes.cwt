@@ -1,0 +1,272 @@
+priorities = {
+    # LIOS - Last In, Only Served.
+    "common/anomalies" = LIOS
+    "common/armies" = LIOS
+    "common/artifact_actions" = LIOS
+    "common/ascension_perks" = LIOS
+    "common/ascension_perk_categories" = LIOS
+    "common/agreement_term_values" = LIOS
+    "common/attitudes" = LIOS
+    "common/bombardment_stances" = LIOS
+    "common/buildings" = LIOS
+    "common/button_effects" = LIOS
+    "common/bypass" = LIOS
+    "common/casus_belli" = LIOS
+    "common/colony_automation_categories" = LIOS
+    "common/colony_types" = LIOS
+    "common/council_agendas" = LIOS
+    "common/country_focus" = LIOS
+    "common/country_limits" = LIOS
+    "common/country_limits/ship_of_size_limits" = LIOS
+    "common/country_types" = LIOS
+    "common/crisis_levels" = LIOS
+    "common/crisis_objectives" = LIOS
+    "common/decisions" = LIOS
+    "common/defines" = LIOS
+    "common/deposits" = LIOS
+    "common/diplomacy_economy" = LIOS # renamed from legacy common/diplomatic_economy (CDiplomacyEconomyDatabase)
+    "common/diplomatic_actions" = LIOS
+    "common/districts" = LIOS
+    "common/economic_categories" = LIOS
+    "common/economic_plans" = MERGE # 4.6 FUN_01988230: top-level plans merge on Read() (subplan duplicates keep later-ending entry)
+    "common/edicts" = LIOS
+    "common/espionage_assets" = LIOS
+    "common/espionage_operation_types" = LIOS
+    "common/ethics" = LIOS
+    "common/game_rules" = LIOS
+    "common/governments" = LIOS
+    "common/governments/civics" = LIOS
+    "common/leader_classes" = LIOS
+    "common/mandates" = LIOS # legacy: directory removed in 4.6
+    "common/map_modes" = LIOS
+    "common/megastructures" = LIOS
+    "common/personalities" = LIOS
+    "common/planet_modifiers" = LIOS
+    "common/policies" = LIOS
+    "common/pop_categories" = LIOS
+    "common/pop_faction_types" = LIOS
+    "common/pop_jobs" = LIOS
+    "common/relics" = LIOS
+    "common/resolution_groups" = LIOS
+    "common/resolutions" = LIOS
+    "common/script_values" = LIOS
+    "common/scripted_effects" = LIOS
+    "common/scripted_modifiers" = LIOS
+    "common/scripted_triggers" = LIOS
+    "common/sector_focuses" = LIOS
+    "common/ship_sizes" = LIOS
+    "common/situations" = LIOS
+    "common/specialist_subject_perks" = LIOS
+    "common/specialist_subject_types" = LIOS
+    "common/species_archetypes" = LIOS
+    "common/species_rights" = LIOS
+    "common/specimens" = LIOS
+    "common/star_classes" = LIOS
+    "common/starbase_buildings" = LIOS
+    "common/starbase_levels" = LIOS
+    "common/starbase_modules" = LIOS
+    "common/starbase_types" = LIOS
+    "common/static_modifiers" = LIOS
+    "common/subjects" = LIOS # legacy: directory removed in 4.6
+    "common/system_types" = LIOS
+    "common/technology" = LIOS
+    "common/technology/tier" = LIOS
+    "common/trade_conversions" = LIOS # legacy: directory removed in 4.6
+    "common/tradition_categories" = LIOS
+    "common/traditions" = LIOS
+    "common/war_goals" = LIOS
+    "common/agreement_presets" = LIOS
+    "common/agreement_resources" = LIOS
+    "common/agreement_terms" = LIOS
+    "common/ai_budget" = LIOS
+    "common/ai_espionage" = LIOS
+    "common/ai_espionage/operations" = LIOS
+    "common/ai_espionage/spynetworks" = LIOS
+    "common/colony_automation" = LIOS
+    "common/colony_automation_exceptions" = LIOS
+    "common/country_container" = LIOS
+    "common/country_customization" = LIOS
+    "common/observation_station_missions" = LIOS
+    "common/opinion_modifiers" = LIOS
+    "common/planet_classes" = LIOS
+    "common/ship_categories" = LIOS
+    "common/ship_sets" = LIOS
+    "common/storm_types" = LIOS
+    "common/technology/category" = LIOS
+    "common/zone_slots" = LIOS
+    "common/zones" = LIOS
+    # Added from Stellaris 4.6 source (TSingleObjectGameDatabase default 0xac overwrite) & 4.6.2 vanilla directories
+    "common/archaeological_site_types" = LIOS
+    "common/asteroid_belts" = LIOS
+    "common/astral_actions" = LIOS
+    "common/astral_rifts" = LIOS
+    "common/cloaking_strength_levels" = LIOS
+    "common/component_slot_templates" = LIOS
+    "common/country_focus/card_categories" = LIOS
+    "common/country_focus/focus_cards" = LIOS
+    "common/country_focus/focus_rewards" = LIOS
+    "common/crisis_paths" = LIOS
+    "common/deposit_categories" = LIOS
+    "common/dust_clouds" = LIOS
+    "common/dynamic_text" = LIOS
+    "common/espionage_operation_categories" = LIOS
+    "common/ethic_categories" = LIOS
+    "common/fallen_empires" = LIOS
+    "common/federation_law_categories" = LIOS
+    "common/federation_laws" = LIOS
+    "common/federation_perks" = LIOS
+    "common/federation_types" = LIOS
+    "common/first_contact" = LIOS
+    "common/frontend_backgrounds" = LIOS
+    "common/galactic_community_actions" = LIOS
+    "common/galactic_focuses" = LIOS
+    "common/game_concept_categories" = LIOS
+    "common/game_concepts" = LIOS # AddAliases (0x1bc) keeps first entry; normal duplicate keys use 0xac overwrite
+    "common/governments/councilors" = LIOS
+    "common/graphical_culture" = LIOS
+    "common/greeting_overlay_sounds" = LIOS
+    "common/ideologies" = LIOS
+    "common/ideologies/actions" = LIOS
+    "common/ideologies/reach_types" = LIOS
+    "common/ideologies/tenets" = LIOS
+    "common/intel_categories" = LIOS
+    "common/intel_levels" = LIOS
+    "common/lawsuits" = LIOS
+    "common/leader_tiers" = LIOS
+    "common/megastructure_modules" = LIOS
+    "common/megastructure_overclock_types" = LIOS
+    "common/menace_perks" = LIOS
+    "common/missions/mission_categories" = LIOS
+    "common/missions/missions" = LIOS
+    "common/mutations" = LIOS
+    "common/named_colors" = LIOS
+    "common/notification_modifiers" = LIOS
+    "common/patrons" = LIOS
+    "common/patrons/callings" = LIOS
+    "common/patrons/deeds" = LIOS
+    "common/patrons/psionic_auras" = LIOS
+    "common/policy_categories" = LIOS
+    "common/prescripted_flags" = LIOS
+    "common/resolution_categories" = LIOS
+    "common/resource_converters" = LIOS
+    "common/resource_regions" = LIOS
+    "common/scripted_actions" = LIOS
+    "common/sector_types" = LIOS
+    "common/situation_log/categories" = LIOS
+    "common/species_rights/citizenship_types" = LIOS
+    "common/species_rights/colonization_controls" = LIOS
+    "common/species_rights/living_standards" = LIOS
+    "common/species_rights/migration_controls" = LIOS
+    "common/species_rights/military_service_types" = LIOS
+    "common/species_rights/population_controls" = LIOS
+    "common/species_rights/purge_types" = LIOS
+    "common/species_rights/slavery_types" = LIOS
+    "common/species_rights/subspecies_integration_types" = LIOS
+    "common/star_classes/randomizers" = LIOS
+    "common/system_tooltips" = LIOS
+    "common/target_types" = LIOS
+    "common/technology_ages/preftl" = LIOS
+    "common/timeline_events" = LIOS # CreateEntryInArray (0x1bc) keeps first entry; normal duplicate keys use 0xac overwrite
+    "common/tradable_actions" = LIOS
+    "fonts" = LIOS
+    "interface" = LIOS
+    "localisation" = LIOS
+
+    # FIOS - First In, Only Served.
+    "common/component_sets" = FIOS
+    "common/component_templates" = FIOS
+    "common/event_chains" = FIOS
+    "common/global_ship_designs" = FIOS
+    "common/scripted_loc" = FIOS
+    "common/scripted_variables" = FIOS
+    "common/ship_behaviors" = FIOS
+    "common/solar_system_initializers" = FIOS
+    "common/special_projects" = FIOS
+    "common/start_screen_messages" = FIOS
+    "events" = FIOS
+
+    # DUPL - Duplicates.
+    "common/inline_scripts" = DUPL
+    "common/name_lists" = DUPL
+    "common/strategic_resources" = DUPL
+    "common/terraform" = DUPL
+    # Custom ReadFile loops append directly to the array without deduplication in 4.6 source
+    "common/ambient_objects" = DUPL
+    "common/diplo_phrases" = DUPL
+    "common/precursor_civilizations" = DUPL
+
+    # NO - Cannot be overridden, unless it’s an exact name match.
+    "common/section_templates" = NO
+    "common/traits" = NO
+    "common/achievements" = NO
+
+    # MERGE - AUTO MERGE
+    "common/on_actions" = MERGE
+    "common/country_limits/ownership_limits" = MERGE
+    "common/job_tags" = MERGE
+    "common/component_tags" = MERGE
+    "common/trait_tags" = MERGE
+    # Confirmed from Stellaris 4.6 source: OnDuplicateObject calls Read() on existing entry or appends directly
+    "common/governments/authorities" = MERGE
+    "common/species_classes" = MERGE
+    "common/portrait_categories" = MERGE
+    "common/portrait_sets" = MERGE
+    "common/colors" = MERGE
+    "common/gamesetup_settings" = MERGE
+    "common/random_names" = MERGE
+    "common/random_names/base" = MERGE
+    "common/species_names" = MERGE
+
+
+    # UNKNOWN - Unknown
+    "common/message_types" = UNKNOWN # uses standalone CMessageSystem hash map; loader body not confirmed in 4.6 dump
+    "common/missions" = UNKNOWN # container directory only; see common/missions/missions and common/missions/mission_categories
+}
+
+# Override-mode legend. Each entry documents one strategy value used in
+# `priorities` above (meaning / who wins by default / how to override vanilla).
+# Parsed from `## ` comments the same way as `system_scopes`; consumed by the
+# AI agent via query_override_modes -> modeInfo / matchedModeInfo.
+override_modes_info = {
+    LIOS = {
+        ## Last In, Only Served.
+        ## Who wins by default: the last-loaded definition of a key.
+        ## How to override vanilla: redefine the same key; your mod loads after vanilla, so it wins.
+        name = "Last In, Only Served"
+    }
+
+    FIOS = {
+        ## First In, Only Served.
+        ## Who wins by default: the first-loaded definition (vanilla wins by default).
+        ## How to override vanilla: name the file so it sorts before the vanilla file (e.g. 00_ / ! prefix), or replace the whole file. Redefining a key in a normal file does NOT override.
+        name = "First In, Only Served"
+    }
+
+    DUPL = {
+        ## Duplicates kept.
+        ## Who wins by default: both entries are kept (additive/merge), which can corrupt the entity.
+        ## How to override vanilla: replace the entire vanilla file (same relative path/filename) rather than add a same-key entry.
+        name = "Duplicates"
+    }
+
+    NO = {
+        ## Cannot be individually overwritten (exact name match only).
+        ## Who wins by default: existing entries cannot be replaced at all.
+        ## How to override vanilla: replace the whole vanilla file. For some (e.g. on_actions) new entries merge with existing ones instead of overwriting.
+        name = "No individual override"
+    }
+
+    MERGE = {
+        ## Auto merge.
+        ## Who wins by default: entries merge into the existing collection.
+        ## How to override vanilla: add new entries; they merge with vanilla. To remove vanilla behaviour, overwrite the whole file.
+        name = "Auto merge"
+    }
+
+    UNKNOWN = {
+        ## Unknown / not explicitly mapped.
+        ## Who wins by default: behaviour is undefined by the active CWT rules.
+        ## How to override vanilla: verify with local examples/diagnostics; do not assume a specific strategy.
+        name = "Unknown"
+    }
+}

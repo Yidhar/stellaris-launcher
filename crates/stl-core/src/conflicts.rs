@@ -7,14 +7,27 @@
 //!   and the folder's rule decides: the last one read wins (LIOS, e.g. technology, strategic_resources), the first one (FIOS, e.g. events,
 //!   scripted_variables), every copy is kept (traits: two definitions of one trait both exist), or the definitions merge (on_actions).
 //!   The rules per folder come from the CWTools Stellaris config (`config/override_modes.cwt`, MIT, github.com/Aa728848/cwtools-stellaris-config),
-//!   corrected where the measurement disagreed.
+//!   bundled in `assets/override_modes.cwt` and refreshed in the background at startup into `%APPDATA%\stellaris-launcher\cache\override_modes.cwt`.
 //! - A descriptor's `replace_path` hides that folder of everything loaded before the mod.
 //!
 //! So only whole-file overrides depend on the load order; the order fixes problems only there (a patch must come after what it patches).
 
 use crate::mods::{self, Mod};
+use crate::{bail, net, paths, Context, Result};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+
+/// Upstream rules source synced on startup (cached locally) and periodically via CI.
+pub const OVERRIDE_MODES_URL: &str = "https://raw.githubusercontent.com/Aa728848/cwtools-stellaris-config/master/config/override_modes.cwt";
+/// Bundled snapshot of `config/override_modes.cwt` from `Aa728848/cwtools-stellaris-config`.
+pub const BUNDLED_OVERRIDE_MODES: &str = include_str!("../assets/override_modes.cwt");
+/// Minimum valid entries required before accepting a cached or downloaded rules file.
+const MIN_RULES: usize = 10;
+/// Legacy folder names removed/renamed in Stellaris 4.6 so older mods still resolve cleanly when absent from CWT.
+const LEGACY_RULES: &[(&str, Rule)] = &[("common/diplomatic_economy", Rule::Lios)];
+
+static ACTIVE_RULES: RwLock<Option<Vec<(String, Rule)>>> = RwLock::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Rule {
@@ -30,60 +43,163 @@ pub enum Rule {
     Unknown,
 }
 
-/// (folder, rule). Longest matching folder wins. Measured on 4.5.2: technology, scripted_triggers, scripted_effects, agreement_term_values
-/// (LIOS; the CWT config says FIOS for the last), strategic_resources (LIOS, the CWT config says DUPL), component_templates (FIOS),
-/// traits (both kept, the CWT config says "cannot override"), events, scripted_variables and section_templates (FIOS; the game logs the
-/// later copy as a duplicate). The rest is the CWT config's.
-const RULES: &[(&str, Rule)] = &[
-    ("common/anomalies", Rule::Lios), ("common/armies", Rule::Lios), ("common/artifact_actions", Rule::Lios), ("common/ascension_perks", Rule::Lios),
-    ("common/ascension_perk_categories", Rule::Lios), ("common/attitudes", Rule::Lios), ("common/bombardment_stances", Rule::Lios),
-    ("common/buildings", Rule::Lios), ("common/button_effects", Rule::Lios), ("common/bypass", Rule::Lios), ("common/casus_belli", Rule::Lios),
-    ("common/colony_automation_categories", Rule::Lios), ("common/colony_types", Rule::Lios), ("common/council_agendas", Rule::Lios),
-    ("common/country_focus", Rule::Lios), ("common/country_limits", Rule::Lios), ("common/country_types", Rule::Lios),
-    ("common/crisis_levels", Rule::Lios), ("common/crisis_objectives", Rule::Lios), ("common/decisions", Rule::Lios), ("common/deposits", Rule::Lios),
-    ("common/diplomatic_actions", Rule::Lios), ("common/diplomatic_economy", Rule::Lios), ("common/districts", Rule::Lios),
-    ("common/economic_categories", Rule::Lios), ("common/edicts", Rule::Lios), ("common/espionage_assets", Rule::Lios),
-    ("common/espionage_operation_types", Rule::Lios), ("common/ethics", Rule::Lios), ("common/game_rules", Rule::Lios), ("common/governments", Rule::Lios),
-    ("common/governments/civics", Rule::Lios), ("common/leader_classes", Rule::Lios), ("common/mandates", Rule::Lios), ("common/map_modes", Rule::Lios),
-    ("common/megastructures", Rule::Lios), ("common/personalities", Rule::Lios), ("common/planet_modifiers", Rule::Lios), ("common/policies", Rule::Lios),
-    ("common/pop_categories", Rule::Lios), ("common/pop_faction_types", Rule::Lios), ("common/pop_jobs", Rule::Lios), ("common/relics", Rule::Lios),
-    ("common/resolution_groups", Rule::Lios), ("common/resolutions", Rule::Lios), ("common/script_values", Rule::Lios),
-    ("common/scripted_effects", Rule::Lios), ("common/scripted_modifiers", Rule::Lios), ("common/scripted_triggers", Rule::Lios),
-    ("common/sector_focuses", Rule::Lios), ("common/ship_sizes", Rule::Lios), ("common/situations", Rule::Lios),
-    ("common/specialist_subject_perks", Rule::Lios), ("common/specialist_subject_types", Rule::Lios), ("common/species_archetypes", Rule::Lios),
-    ("common/species_classes", Rule::Lios), ("common/species_rights", Rule::Lios), ("common/specimens", Rule::Lios), ("common/star_classes", Rule::Lios),
-    ("common/starbase_buildings", Rule::Lios), ("common/starbase_levels", Rule::Lios), ("common/starbase_modules", Rule::Lios),
-    ("common/starbase_types", Rule::Lios), ("common/static_modifiers", Rule::Lios), ("common/subjects", Rule::Lios), ("common/system_types", Rule::Lios),
-    ("common/technology", Rule::Lios), ("common/trade_conversions", Rule::Lios), ("common/tradition_categories", Rule::Lios),
-    ("common/traditions", Rule::Lios), ("common/war_goals", Rule::Lios), ("common/agreement_presets", Rule::Lios), ("common/agreement_term_values", Rule::Lios), ("common/agreement_resources", Rule::Lios),
-    ("common/agreement_terms", Rule::Lios), ("common/ai_budget", Rule::Lios), ("common/ai_espionage", Rule::Lios), ("common/colony_automation", Rule::Lios),
-    ("common/colony_automation_exceptions", Rule::Lios), ("common/country_container", Rule::Lios), ("common/country_customization", Rule::Lios),
-    ("common/observation_station_missions", Rule::Lios), ("common/opinion_modifiers", Rule::Lios), ("common/planet_classes", Rule::Lios),
-    ("common/ship_categories", Rule::Lios), ("common/ship_sets", Rule::Lios), ("common/storm_types", Rule::Lios), ("common/zone_slots", Rule::Lios),
-    ("common/zones", Rule::Lios), ("common/economic_plans", Rule::Lios), ("common/strategic_resources", Rule::Lios),
-    ("common/component_sets", Rule::Fios), ("common/component_templates", Rule::Fios),
-    ("common/event_chains", Rule::Fios), ("common/global_ship_designs", Rule::Fios), ("common/governments/authorities", Rule::Fios),
-    ("common/scripted_variables", Rule::Fios), ("common/ship_behaviors", Rule::Fios),
-    ("common/solar_system_initializers", Rule::Fios), ("common/special_projects", Rule::Fios), ("common/start_screen_messages", Rule::Fios),
-    ("events", Rule::Fios),
-    ("common/name_lists", Rule::Duplicates), ("common/terraform", Rule::Duplicates), ("common/traits", Rule::Duplicates),
-    ("common/achievements", Rule::Duplicates), ("common/section_templates", Rule::Fios),
-    ("common/on_actions", Rule::Merge), ("common/country_limits/ownership_limits", Rule::Merge), ("common/job_tags", Rule::Merge),
-    ("common/component_tags", Rule::Merge), ("common/trait_tags", Rule::Merge), ("common/defines", Rule::Merge),
-    // not measured (the game logs nothing about it): which duplicate is used is not known, so only shown as possible. scripted_loc:
-    // the CWTools config says FIOS, Irony does not list it
-    ("localisation", Rule::Unknown), ("common/scripted_loc", Rule::Unknown),
-];
+/// Parses the `priorities = { ... }` block of a CWTools `override_modes.cwt` file.
+/// Maps `LIOS` -> `Lios`, `FIOS` -> `Fios`, `MERGE` -> `Merge`, `DUPL`/`NO` -> `Duplicates`, `UNKNOWN` -> `Unknown`.
+pub fn parse_override_modes(text: &str) -> Vec<(String, Rule)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut in_priorities = false;
+    let mut waiting_brace = false;
+    let mut depth: i32 = 0;
+    let mut out: Vec<(String, Rule)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !in_priorities {
+            if waiting_brace {
+                if line.contains('{') {
+                    in_priorities = true;
+                    waiting_brace = false;
+                    depth = line.chars().filter(|&c| c == '{').count() as i32 - line.chars().filter(|&c| c == '}').count() as i32;
+                }
+            } else if line.starts_with("priorities") {
+                if line.contains('{') {
+                    in_priorities = true;
+                    depth = line.chars().filter(|&c| c == '{').count() as i32 - line.chars().filter(|&c| c == '}').count() as i32;
+                } else {
+                    waiting_brace = true;
+                }
+            }
+            continue;
+        }
+        if line == "}" {
+            depth -= 1;
+            if depth <= 0 {
+                break;
+            }
+            continue;
+        }
+        if depth == 1 {
+            if let Some((left, right)) = line.split_once('=') {
+                let folder = left.trim().trim_matches('"').to_lowercase().trim_end_matches('/').to_string();
+                let rule = match right.trim().to_ascii_uppercase().as_str() {
+                    "LIOS" => Some(Rule::Lios),
+                    "FIOS" => Some(Rule::Fios),
+                    "MERGE" => Some(Rule::Merge),
+                    "DUPL" | "NO" => Some(Rule::Duplicates),
+                    "UNKNOWN" => Some(Rule::Unknown),
+                    _ => None,
+                };
+                if !folder.is_empty() {
+                    if let Some(r) = rule {
+                        if seen.insert(folder.clone()) {
+                            out.push((folder, r));
+                        }
+                    }
+                }
+            }
+        }
+        depth += line.chars().filter(|&c| c == '{').count() as i32 - line.chars().filter(|&c| c == '}').count() as i32;
+        if depth <= 0 {
+            break;
+        }
+    }
+
+    for &(folder, rule) in LEGACY_RULES {
+        if seen.insert(folder.to_string()) {
+            out.push((folder.to_string(), rule));
+        }
+    }
+    out
+}
+
+/// URL to fetch updated `override_modes.cwt` from (`STL_CWT_RULES_URL`: override URL, or `off` to disable).
+pub fn override_modes_url() -> Option<String> {
+    match std::env::var("STL_CWT_RULES_URL") {
+        Ok(s) if s.trim().eq_ignore_ascii_case("off") => None,
+        Ok(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => Some(OVERRIDE_MODES_URL.to_string()),
+    }
+}
+
+/// Local cache path for refreshed `override_modes.cwt`.
+pub fn cached_override_modes_path() -> Result<PathBuf> {
+    Ok(paths::app_data_dir()?.join("cache").join("override_modes.cwt"))
+}
+
+fn load_initial_rules() -> Vec<(String, Rule)> {
+    if let Ok(path) = cached_override_modes_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let parsed = parse_override_modes(&text);
+            if parsed.len() >= MIN_RULES {
+                return parsed;
+            }
+        }
+    }
+    parse_override_modes(BUNDLED_OVERRIDE_MODES)
+}
+
+fn with_active_rules<R>(f: impl FnOnce(&[(String, Rule)]) -> R) -> R {
+    if let Ok(guard) = ACTIVE_RULES.read() {
+        if let Some(rules) = guard.as_ref() {
+            return f(rules);
+        }
+    }
+    let loaded = load_initial_rules();
+    if let Ok(mut guard) = ACTIVE_RULES.write() {
+        let rules = guard.get_or_insert(loaded);
+        return f(rules);
+    }
+    let fallback = parse_override_modes(BUNDLED_OVERRIDE_MODES);
+    f(&fallback)
+}
+
+/// Number of folder rules currently active.
+pub fn active_rules_count() -> usize {
+    with_active_rules(|r| r.len())
+}
+
+/// Downloads the latest `override_modes.cwt`, validates it, updates the local cache, and activates it in memory.
+pub fn refresh_override_modes() -> Result<usize> {
+    let Some(url) = override_modes_url() else {
+        bail!("override_modes.cwt refresh is disabled (STL_CWT_RULES_URL=off)");
+    };
+    let bytes = net::http_get(&url, 10_000, 1 << 20).with_context(|| format!("cannot fetch {url}"))?;
+    let text = String::from_utf8(bytes).context("override_modes.cwt is not valid UTF-8")?;
+    let parsed = parse_override_modes(&text);
+    if parsed.len() < MIN_RULES {
+        bail!("override_modes.cwt had too few valid rules ({})", parsed.len());
+    }
+    let count = parsed.len();
+    if let Ok(path) = cached_override_modes_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("cwt.tmp");
+        if std::fs::write(&tmp, text.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+    if let Ok(mut guard) = ACTIVE_RULES.write() {
+        *guard = Some(parsed);
+    }
+    Ok(count)
+}
 
 /// The rule of a folder (`common/technology/category` falls back to `common/technology` when it has none of its own).
 pub fn rule_for(folder: &str) -> Rule {
     let f = folder.to_lowercase();
-    RULES
-        .iter()
-        .filter(|(d, _)| f == *d || f.starts_with(&format!("{d}/")))
-        .max_by_key(|(d, _)| d.len())
-        .map(|(_, r)| *r)
-        .unwrap_or(Rule::Unknown)
+    with_active_rules(|rules| {
+        rules
+            .iter()
+            .filter(|(d, _)| f.strip_prefix(d.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+            .max_by_key(|(d, _)| d.len())
+            .map(|(_, r)| *r)
+            .unwrap_or(Rule::Unknown)
+    })
 }
 
 // ------------------------------------------------------------------ reading definitions
@@ -1020,18 +1136,41 @@ mod tests {
     fn rules_by_folder() {
         assert_eq!(rule_for("common/technology"), Rule::Lios);
         assert_eq!(rule_for("common/technology/category"), Rule::Lios);
-        assert_eq!(rule_for("common/governments/authorities"), Rule::Fios);
+        assert_eq!(rule_for("common/governments/authorities"), Rule::Merge);
+        assert_eq!(rule_for("common/economic_plans"), Rule::Merge);
+        assert_eq!(rule_for("common/species_classes"), Rule::Merge);
         assert_eq!(rule_for("events"), Rule::Fios);
         assert_eq!(rule_for("common/traits"), Rule::Duplicates);
+        assert_eq!(rule_for("common/section_templates"), Rule::Duplicates);
         assert_eq!(rule_for("common/on_actions"), Rule::Merge);
-        assert_eq!(rule_for("common/strategic_resources"), Rule::Lios);
+        assert_eq!(rule_for("common/strategic_resources"), Rule::Duplicates);
+        assert_eq!(rule_for("common/ambient_objects"), Rule::Duplicates);
+        assert_eq!(rule_for("common/patrons/psionic_auras"), Rule::Lios);
+        assert_eq!(rule_for("common/diplomacy_economy"), Rule::Lios);
+        assert_eq!(rule_for("common/diplomatic_economy"), Rule::Lios);
+        assert_eq!(rule_for("common/message_types"), Rule::Unknown);
         assert_eq!(rule_for("common/something_new"), Rule::Unknown);
-        assert_eq!(rule_for("localisation/english"), Rule::Unknown);
+        assert_eq!(rule_for("localisation/english"), Rule::Lios);
         assert_eq!(rule_for("common/agreement_term_values"), Rule::Lios);
         assert_eq!(rule_for("common/component_templates"), Rule::Fios);
-        assert_eq!(rule_for("common/scripted_loc"), Rule::Unknown);
+        assert_eq!(rule_for("common/scripted_loc"), Rule::Fios);
         assert!(same_minor("v4.5.1", "4.5.2"));
         assert!(!same_minor("v4.4.*", "4.5.2"));
+    }
+
+    #[test]
+    fn parses_override_modes_cwt() {
+        let bundled = parse_override_modes(BUNDLED_OVERRIDE_MODES);
+        assert!(bundled.len() >= 200, "expected full 4.6 rule table, got {}", bundled.len());
+        let sample = "\u{feff}# header\npriorities\n{\n  \"common/foo\" = LIOS # note\n  \"common/bar/\" = FIOS\n  \"common/baz\" = MERGE\n  \"common/dup\" = DUPL\n  \"common/no\" = NO\n  \"common/unk\" = UNKNOWN\n}\noverride_modes_info = {\n  LIOS = { name = \"ignore\" }\n}\n";
+        let got = parse_override_modes(sample);
+        assert!(got.contains(&("common/foo".into(), Rule::Lios)));
+        assert!(got.contains(&("common/bar".into(), Rule::Fios)));
+        assert!(got.contains(&("common/baz".into(), Rule::Merge)));
+        assert!(got.contains(&("common/dup".into(), Rule::Duplicates)));
+        assert!(got.contains(&("common/no".into(), Rule::Duplicates)));
+        assert!(got.contains(&("common/unk".into(), Rule::Unknown)));
+        assert!(got.contains(&("common/diplomatic_economy".into(), Rule::Lios)));
     }
 
     #[test]
