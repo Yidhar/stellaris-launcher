@@ -907,6 +907,10 @@ impl App {
         // a crash since the launcher was last open (not while the game runs: then it is looked for when it closes)
         app.running = process::find_processes("stellaris.exe");
         app.look_for_crash(Duration::ZERO);
+        // Refresh CWTools override_modes.cwt rules in the background (falls back to cache or bundled copy).
+        std::thread::spawn(|| {
+            let _ = stl_core::conflicts::refresh_override_modes();
+        });
         // the recorder's finished recordings, now and every few minutes (a game closed since is then finished)
         std::thread::spawn(|| loop {
             if stl_core::recordings::sharing() {
