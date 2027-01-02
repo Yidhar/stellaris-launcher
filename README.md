@@ -1,99 +1,114 @@
-# stellaris-Launcher
+<div align="center">
 
-A launcher for **Stellaris** (Windows, 4.5) that replaces the Paradox Launcher for playing: it keeps your **playsets**, manages **mods** and **DLL
-plugins** (native plugins loaded into the game) in one place, and starts the game itself — without three programs, a 232 MB Electron app and a
-mandatory click. About 4 MB, no installer, nothing written outside your own folders.
+# Stellaris Launcher
 
-Status: **v0.1, working.** Verified against a real installation: playsets and mods read, official playsets imported, the game stopped, started with
-the last save continued, and a DLL plugin loaded into it by the launcher.
+**A fast, native Windows launcher for Stellaris — playsets, mods, DLC, conflict checks, and DLL plugins.**
 
-- `stellaris-launcher.exe` — the window, in the manner of iOS: the game's artwork behind frosted-glass cards and a tab bar. **Play** (the playset
-  and two large buttons, Play and Continue; the news cards of the Paradox Launcher's home page as a small strip you page through),
-  **Playsets** (mods in load order, DLC on/off, plugins), **Mods** (the whole
-  mod folder, add/remove with one tap, make a new mod, upload your own to the Steam Workshop), **Plugins** (install, link, remove), **Settings** (launch options, nine languages, background, game folder, log).
-- `stl.exe` — the same on the command line (`stl --help`).
+> **Skip the Electron launcher and launch `stellaris.exe` directly.**
 
-```
-stl status                              the game, the active playset, the plugins
-stl import-official                     copy the playsets of the Paradox Launcher into ours (its database is only read)
-stl playsets / stl playset show|new|use|remove|add|rm|enable|disable|move
-stl mods                                the mods the game can load
-stl mod new <name> [--tags a,b]         make a local mod (folder + both descriptors)
-stl mod upload <mod> [--yes]            check a local mod, then upload it to the Steam Workshop (through the running Steam client);
-                                        .git and source files stay out, and a failure says why and what to do
-stl dlc [enable|disable <name>…]        the installed DLC, switched on/off in the active playset
-stl news [--refresh]                    the news cards of the official launcher's home page
-stl plugin install <folder> [--link]    DLL plugins (see docs/PLUGINS.md); stl plugin enable <id>
-stl launch [--continue] [--playset X]   write dlc_load.json, start the game, load the plugins
-stl stop                                close the game
-stl check [--playset X] [--mod Y]       problems of a playset's mods, and what overrides what (docs/CONFLICTS.md)
-stl sort [--playset X] [--apply]        a load order where each mod comes after what it needs and what it patches
-stl self-update [--check]               update the launcher from its mirror or GitHub releases (with the window closed)
-stl open <stl://…> [--yes]              do what a link of stellarismod.com says (shown and asked first)
-stl import --url <export> | --data <…>  make a playset of stellarismod.com and get what it lacks
-stl login [--code …] / logout / account sign in with a stellarismod.com account (allowed on the site; no password here)
-stl plugin install <id>                 a plugin stellarismod.com hosts (checked against its SHA-256)
-stl wiki-entry <mod>                    create the stellarismod.com entry of a mod published to the Workshop
-```
+[![English](https://img.shields.io/badge/lang-English-blue.svg)](README.md)
+[![简体中文](https://img.shields.io/badge/lang-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-red.svg)](README.zh-CN.md)
+[![release](https://img.shields.io/github/v/release/Yidhar/stellaris-launcher?style=flat&color=08C)](https://github.com/Yidhar/stellaris-launcher/releases)
+[![platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6?style=flat)](https://github.com/Yidhar/stellaris-launcher/releases)
+[![license](https://img.shields.io/github/license/Yidhar/stellaris-launcher?style=flat&color=08C)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Yidhar/stellaris-launcher?style=flat&label=%E2%98%85&color=08C)](https://github.com/Yidhar/stellaris-launcher)
 
-**stellarismod.com.** The site's buttons open `stl://` links (registered for your user by the setup, or by the first start of a zip
-copy): import a playset, add a Workshop mod, install a plugin the site hosts, add a plugin index, sign in. A link only *asks*: the window
-shows what it would do and changes nothing until you go ahead, and every download is checked against a SHA-256. A second start with a link
-hands it to the window already open. Signing in (Settings) uses a code you allow on the site, so the launcher never sees your password; its
-token is kept encrypted for your Windows user. Signed in, publishing a mod to the Workshop offers to create its entry on the site too. See
-[docs/SITE.md](docs/SITE.md).
+</div>
 
-**Updates.** The window looks for a newer release of the launcher when it starts (and every six hours while it runs): first on its mirror,
-`https://dl.stellarismod.com/launcher/` and its copy for mainland China, `https://dl-cn.stellarismod.com/launcher/` (both asked at once,
-the first good answer used; `deploy/dl-cn/`), whose manifest must carry the launcher's release signature (an Ed25519 key that only the release
-machine holds, so the mirror can serve files but cannot make an update), then, when the mirror cannot be reached, on GitHub. It downloads the
-release in the background, checks it against the SHA-256 in the signed manifest (or the `.sha256` published beside the zip on GitHub) and keeps
-it in `%APPDATA%\stellaris-launcher\update`. A button in the title
-bar then shows the release notes and restarts into the new version; or the next start installs it before the window opens. The running exe is
-renamed to `.old` (Windows allows that, not overwriting it) and removed on the following start. Switch it off in Settings → Launcher updates.
+## Overview
+
+Stellaris Launcher replaces the Paradox Launcher for everyday play on Windows (Stellaris 4.5, x64). Written in Rust as a few-megabyte native binary, it keeps your own playsets, manages mods, DLC, and native DLL plugins in one place, and starts `stellaris.exe` directly with the working directory, `SteamAppId`, and arguments the game expects — without running Electron.
+
+| Surface / Capability | What it provides |
+| --- | --- |
+| **Play** (`stellaris-launcher.exe`) | Frosted-glass UI over the game's own artwork: active playset picker, **Play** and **Continue** buttons, and the official launcher's public news cards |
+| **Playsets** | Ordered mod lists, import/export of Paradox Launcher shared JSON files, one-time read-only import from the official launcher database, per-playset DLC switches (`disabled_dlcs`), and per-playset DLL plugin toggles |
+| **Mods & Workshop** | Full mod library, Ironman checksum check, local mod scaffolding, pre-flight checks, and Steam Workshop upload via the running Steam client |
+| **DLL Plugins** | First-class native plugins via `stl-plugin.json`, plugin indexes (`plugins.jsonl`) with SHA-256 verification, build-timestamp checks, config syncing, in-game loaded notice (`stl_notice.dll`), and safe external injection |
+| **Conflicts & Sorting** | Detects missing mods/dependencies, outdated whole-file overrides, BOM-renamed or duplicated definitions, and patches loaded before targets; suggests a minimal load-order fix |
+| **Settings & Diagnostics** | 9 UI languages, graphics settings editor, optional anonymous crash reports with path scrubbing, background self-updates, and full CLI parity (`stl.exe`) |
 
 ## Install
 
-From [the releases](https://github.com/Yidhar/stellaris-launcher/releases):
+Download the latest release from [GitHub Releases](https://github.com/Yidhar/stellaris-launcher/releases):
 
-- **`stellaris-launcher-setup-v….exe`** installs it for your user only (no administrator rights) into
-  `%LOCALAPPDATA%\Programs\Stellaris Launcher`, with a Start menu entry (a desktop one if you tick it) and an uninstaller in
-  *Apps & features*, which asks whether to keep your playsets and settings.
-- **`stellaris-launcher-v….zip`** runs from wherever you unpack it. Its first start adds it to *Apps & features* (and to Win+R as
-  `stellaris-launcher`); uninstalling it there removes only the files the zip brought (`stellaris-launcher.exe --uninstall`).
+| Package | Behavior |
+| --- | --- |
+| **`stellaris-launcher-setup-v….exe`** | Per-user installer (no administrator rights) into `%LOCALAPPDATA%\Programs\Stellaris Launcher`, with a Start menu shortcut (optional desktop icon) and an uninstaller in *Apps & features* that asks whether to keep your data |
+| **`stellaris-launcher-v….zip`** | Portable archive — unpack and run `stellaris-launcher.exe` or `stl.exe`. First start registers *Apps & features* and Win+R `stellaris-launcher`; uninstalling (`--uninstall`) removes only files shipped in the zip |
 
-Either way it then updates itself from the releases (below). Your playsets and settings are in `%APPDATA%\stellaris-launcher`.
+All launcher data (playsets, settings, logs, update staging) lives under `%APPDATA%\stellaris-launcher`. Installed DLL plugins live under `Documents\Paradox Interactive\Stellaris\plugins\<id>\`.
 
-## How it differs from the Paradox Launcher
+> **Note:** Steam must be running when launching the game or uploading to the Workshop. Paradox account login is intentionally not implemented — online features requiring a Paradox session token still use the official launcher.
 
-- Starts `stellaris.exe` directly, as the official launcher does (`-gdpr-compliant`, the game's own `launcher-settings.json`), with the working
-  directory and `SteamAppId` it expects. Steam has to be running. There is no Paradox account login (sign-in is left to the Paradox Launcher), so
-  the game gets no session token (Paradox online features only).
-- The **news cards** ("ads") of the official home page are shown too: the same public, anonymous feed, fetched without sending anything about you
-  (switch it off in Settings); animated GIFs play. The background is the game's own artwork, read from the Paradox Launcher's cache or Steam's
-  library cache, never copied or shipped.
-- Your playsets are ours (`%APPDATA%\stellaris-launcher\playsets.json`), imported once from the official database, which is never written.
-  Each playset can also switch DLC off (`disabled_dlcs` of `dlc_load.json`, which is what the official launcher edits); a playset that never set
-  it leaves the file's list alone. `dlc_signature` is the game's own and is never touched.
-- **It updates itself** from its signed mirror or its GitHub releases (above); the Paradox Launcher's own updater is not involved.
-- **DLL plugins are first class**: a manifest next to the DLL, per-playset on/off, a check that the plugin was made for the installed game build,
-  loaded once the game's window exists.
+## CLI Quick Reference
 
-## Why
+`stl.exe` exposes the same core workflows for scripts and terminal users (run `stl --help` for full flags):
 
-What was found in the official launcher while taking it apart — how it starts the game, where its data lives, 16 problems people run into — is in
-[docs/FINDINGS.md](docs/FINDINGS.md) and [docs/PROBLEMS.md](docs/PROBLEMS.md). The design is in [docs/DESIGN.md](docs/DESIGN.md), the plugin
-manifest in [docs/PLUGINS.md](docs/PLUGINS.md), and how to write a plugin in [docs/PLUGIN_HANDBOOK.md](docs/PLUGIN_HANDBOOK.md).
+```text
+stl status                                  Game build, active playset, and plugin status
+stl import-official                         Copy Paradox Launcher playsets (database read-only)
+stl playsets                                List playsets
+stl playset show|new|use|remove|rename|...  Manage playsets, import/export shared JSON, edit mods
+stl mods [--all] [--ironman]                List installed mods and Ironman compatibility
+stl mod new <name> [--tags a,b]             Scaffold a local mod (folder + descriptors)
+stl mod upload <mod> [--yes]                Pre-flight check and upload to Steam Workshop
+stl dlc [enable|disable <name>…]            Inspect or toggle DLC in the active playset
+stl check [--playset X] [--mod Y]           Report mod problems and file/definition overrides
+stl sort [--playset X] [--apply]            Compute (and optionally apply) a valid load order
+stl plugins / stl plugin install|enable|... Manage DLL plugins and plugin indexes
+stl launch [--continue] [--playset X]       Write dlc_load.json, start the game, inject plugins
+stl stop                                    Close the running game
+stl news [--refresh]                        Read the official launcher's public news feed
+stl crash [folder] [--out dir]              Inspect a crash folder and draft report locally
+stl open <stl://…> [--yes]                  Handle a stellarismod.com deep link (asks first)
+stl import --url <export> | --data <…>      Import a playset from stellarismod.com
+stl login [--code …] / logout / account     Sign in to stellarismod.com (no password stored)
+stl wiki-entry <mod>                        Create a stellarismod.com wiki entry for a mod
+stl self-update [--check]                   Update from signed mirrors or GitHub Releases
+```
+
+## stellarismod.com & Updates
+
+- **`stellarismod.com` integration**: Buttons on the site open `stl://` links (handled by a single running window via `relay`) to import playsets, add Workshop mods, install hosted plugins, add plugin indexes, or sign in via approval code. Every link asks for confirmation before acting, and every download is verified against its SHA-256. See [docs/SITE.md](docs/SITE.md).
+- **Self-updates**: Checks the signed mirror manifests (`dl-cn.stellarismod.com` / `dl.stellarismod.com`, verified with Ed25519) first and falls back to GitHub Releases. Downloads are checked against SHA-256, staged under `%APPDATA%\stellaris-launcher\update`, and applied on restart (with `.old` backup and rollback). Disable anytime in **Settings → Launcher updates**.
+
+## Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Workspace layout, crate/module boundaries, data locations, and cross-module invariants |
+| [docs/DESIGN.md](docs/DESIGN.md) | Design decisions, rationale, and original roadmap |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Compact DLL plugin manifest specification (schema v2) |
+| [docs/PLUGIN_HANDBOOK.md](docs/PLUGIN_HANDBOOK.md) | End-to-end plugin developer guide ([简体中文](docs/PLUGIN_HANDBOOK.zh-CN.md)) |
+| [docs/CONFLICTS.md](docs/CONFLICTS.md) | Conflict detection rules, measured override behavior, and load-order sorting |
+| [docs/SITE.md](docs/SITE.md) | `stellarismod.com` integration (`stl://` links, auth flow, downloads, wiki entries) |
+| [docs/FINDINGS.md](docs/FINDINGS.md) | Reverse-engineering notes on how the Paradox Launcher works |
+| [docs/PROBLEMS.md](docs/PROBLEMS.md) | Problems log of the official launcher and design discoveries |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Issue reporting, PR workflow, build/test checks, and documentation layering rules |
 
 ## Build
 
-Rust (stable) and a Windows toolchain. `cargo build --release` gives `target\release\stl.exe` and `stellaris-launcher.exe`; `cargo test --workspace`
-runs the tests (a negative-controlled check that a started game does not inherit our pipes, a real DLL load into another process, parsers and
-the official-database import against a temporary database). `.cargo/config.toml` turns off HTTP multiplexing, which crates.io needs on some networks.
+Requires Rust (stable) and a Windows x64 toolchain. CI runs on `windows-2022` (see [.github/workflows/build-release.yml](.github/workflows/build-release.yml)):
 
-`tools/asar_extract.py` unpacks the launcher's Electron archive (for reading); `tools/shot_gui.py` screenshots the window for development.
-The decoded launcher code and copies of its database stay in `decoded/` and `work/`, which are not in git.
+```powershell
+cargo test --workspace --locked
+cargo build --release --locked
+```
+
+This produces `target\release\stellaris-launcher.exe`, `target\release\stl.exe`, and `target\release\stl_notice.dll`. To package release archives or the Inno Setup installer:
+
+```powershell
+pwsh scripts/package_release.ps1 -Version vX.Y.Z
+pwsh scripts/package_installer.ps1 -Version vX.Y.Z
+```
+
+`.cargo/config.toml` disables HTTP/2 multiplexing for networks where crates.io connections time out. Developer helpers live in `tools/` (`asar_extract.py`, `make_icon.py`, `shot_gui.py`).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Nothing of Paradox's is included.
+Released under the [MIT License](LICENSE). Nothing of Paradox Interactive's is included or redistributed.
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=Yidhar/stellaris-launcher&type=Date)](https://star-history.com/#Yidhar/stellaris-launcher&Date)
