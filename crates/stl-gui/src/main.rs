@@ -3658,8 +3658,15 @@ impl App {
             area = area.vertical_scroll_offset(o);
         }
         let out = area.show(ui, |ui| {
-            let w = ui.available_width().min(820.0);
-            ui.set_max_width(w);
+            let full_w = ui.available_width();
+            let w = full_w.min(920.0);
+            let pad = ((full_w - w) * 0.5).max(0.0);
+            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    ui.set_max_width(w);
             // launch
             theme::section(ui, tr(lang, "set.launch"));
             glass(ui, 16.0, 0.0, |ui| {
@@ -3914,6 +3921,8 @@ impl App {
             });
             // the page runs on under the tab bar: room at its end to scroll the last rows up above the bar
             ui.add_space(110.0);
+                });
+            });
         });
         // where the page shows and how far it has scrolled, for the fade at its top
         self.settings_view = Some((out.inner_rect, out.state.offset.y));
@@ -4096,9 +4105,9 @@ impl eframe::App for App {
             // under the bar (which is on the layer above): the page blurs away at the bottom, and at the top once it has scrolled
             let (view, scrolled) = self.settings_view.unwrap_or((Rect::NOTHING, 0.0));
             egui::Area::new(egui::Id::new("page-fade")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.left_bottom()).show(ctx, |ui| {
-                theme::fade_to_backdrop(ui.ctx(), ui.painter(), Rect::from_min_max(pos2(screen.left(), screen.bottom() - 150.0), screen.max), true, 1.0);
+                theme::fade_to_backdrop(ui.ctx(), ui.painter(), Rect::from_min_max(pos2(screen.left(), screen.bottom() - 92.0), screen.max), true, 1.0);
                 if view.is_positive() {
-                    let top = Rect::from_min_max(pos2(screen.left(), view.top()), pos2(screen.right(), view.top() + 56.0));
+                    let top = Rect::from_min_max(pos2(screen.left(), view.top()), pos2(screen.right(), view.top() + 36.0));
                     theme::fade_to_window(ui.ctx(), ui.painter(), top, false, (scrolled / 40.0).clamp(0.0, 1.0));
                 }
             });
